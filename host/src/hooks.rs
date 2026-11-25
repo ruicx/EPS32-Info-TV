@@ -384,6 +384,19 @@ fn capture_turn(
 ) -> Result<Option<TaskEvent>> {
     collapse_aliases(&mut payload);
     let hook: TurnHook = serde_json::from_value(payload)?;
+    // The internal consolidation worker can emit the same start hook as a user turn.
+    if source == "codex"
+        && hook.hook_event_name == "UserPromptSubmit"
+        && hook.prompt.lines().next() == Some("## Memory Writing Agent: Phase 2 (Consolidation)")
+        && let Some(home) = index.and_then(Path::parent)
+        && let (Ok(cwd), Ok(memories)) = (
+            std::fs::canonicalize(&hook.cwd),
+            std::fs::canonicalize(home.join("memories")),
+        )
+        && cwd == memories
+    {
+        return Ok(None);
+    }
     let question = source == "codex" && accepted_question(&hook);
     if question && connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM question_notices WHERE session_id=?1 AND turn_id=?2 AND tool_use_id=?3)",

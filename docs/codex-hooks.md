@@ -106,6 +106,9 @@ absent or unreadable metadata falls back to the last recorded title, then the
 first prompt. No App Server process is launched by a hook.
 
 Each run's prompt supplies its task title, and the working directory basename supplies `context`.
+The adapter skips card creation for Codex's internal memory consolidation
+prompt when its first line is `## Memory Writing Agent: Phase 2 (Consolidation)`
+and its working directory resolves to the current Codex home's `memories` directory.
 Controls and whitespace are collapsed; titles/context fit 64 UTF-8 bytes and
 details fit 160. Labels are not identities. Updated firmware displays a `C`
 source badge for Codex (`Z` for ZCode and `A` for AGY),

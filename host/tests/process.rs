@@ -428,6 +428,103 @@ fn forced_termination_recovers_acknowledged_state_and_hook_ledger() {
 }
 
 #[test]
+fn codex_memory_consolidation_does_not_create_a_card() {
+    let directory = TempDir::new().expect("temp");
+    let codex_home = directory.path().join(".codex");
+    let memory_dir = codex_home.join("memories");
+    let project_dir = directory.path().join("memories");
+    std::fs::create_dir_all(&memory_dir).expect("memory directory");
+    std::fs::create_dir(&project_dir).expect("project directory");
+    let port = free_port();
+    let url = format!("http://127.0.0.1:{port}");
+    std::fs::write(
+        directory.path().join("info-tv.yaml"),
+        format!("serial_port: info-tv-absent-test-port\nhttp_port: {port}\n"),
+    )
+    .expect("config");
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .expect("client");
+    let mut host = start(directory.path(), &directory.path().join("state"));
+    wait_online(&client, &url, &mut host);
+
+    let ledger = directory.path().join("codex-hooks.sqlite3");
+    let callback = |name: &str, session: &str, cwd: &Path, prompt: &str| {
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_info-tv"))
+            .args(["hook", "codex", "--url", &url, "--state-file"])
+            .arg(&ledger)
+            .env("CODEX_HOME", &codex_home)
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("hook");
+        hook.stdin
+            .take()
+            .expect("stdin")
+            .write_all(
+                json!({
+                    "hook_event_name":name,"session_id":session,
+                    "turn_id":(name != "SessionEnd").then(|| format!("{session}-turn")),
+                    "prompt":prompt,"cwd":cwd
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .expect("payload");
+        let output = hook.wait_with_output().expect("hook output");
+        assert!(output.status.success());
+        assert!(
+            output.stderr.is_empty(),
+            "{session} {name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let tasks = || -> Value {
+        client
+            .get(format!("{url}/v1/tasks"))
+            .send()
+            .expect("tasks")
+            .json()
+            .expect("JSON")
+    };
+
+    let prompt = "## Memory Writing Agent: Phase 2 (Consolidation)\r\n\r\nTest input.";
+    callback(
+        "UserPromptSubmit",
+        "internal",
+        &memory_dir.join("."),
+        prompt,
+    );
+    assert_eq!(tasks(), json!([]));
+    let db = rusqlite::Connection::open(&ledger).expect("ledger");
+    let runs: i64 = db
+        .query_row("SELECT count(*) FROM runs", [], |row| row.get(0))
+        .expect("runs");
+    assert_eq!(runs, 0);
+    for event in ["PreToolUse", "Stop", "SessionEnd"] {
+        callback(event, "internal", &memory_dir, "");
+        assert_eq!(tasks(), json!([]));
+    }
+
+    for (session, cwd, prompt) in [
+        ("same-title", &project_dir, prompt),
+        ("user-notes", &memory_dir, "## Memory\nMy notes"),
+    ] {
+        callback("UserPromptSubmit", session, cwd, prompt);
+        let cards = tasks();
+        assert_eq!(cards.as_array().expect("cards").len(), 1);
+        assert_eq!(cards[0]["state"], "running");
+        assert_eq!(cards[0]["conversation_title"], cards[0]["title"]);
+        callback("SessionEnd", session, cwd, "");
+        assert_eq!(tasks(), json!([]));
+    }
+}
+
+#[test]
 fn cli_configuration_and_usage_failures_have_distinct_exit_codes() {
     let directory = TempDir::new().expect("temp");
     for args in [
