@@ -181,7 +181,28 @@ void ScreenView::drawWeatherIcon(lv_event_t* event) {
   }
 }
 
-void ScreenView::initialize() {
+void ScreenView::drawConnectionSlash(lv_event_t* event) {
+  auto* icon = lv_event_get_target_obj(event);
+  if (!lv_obj_has_state(icon, LV_STATE_USER_1)) return;
+  lv_area_t bounds;
+  lv_obj_get_coords(icon, &bounds);
+  auto* layer = lv_event_get_layer(event);
+  lv_draw_line_dsc_t slash;
+  lv_draw_line_dsc_init(&slash);
+  slash.p1 = {bounds.x1 + 8, bounds.y1 + 15};
+  slash.p2 = {bounds.x1 + 25, bounds.y1 + 2};
+  slash.round_start = slash.round_end = true;
+  // The black edge keeps the slash distinct where it crosses the symbol.
+  slash.color = lv_color_hex(0x000000);
+  slash.width = 4;
+  lv_draw_line(layer, &slash);
+  slash.color = lv_obj_get_style_text_color(icon, LV_PART_MAIN);
+  slash.width = 2;
+  lv_draw_line(layer, &slash);
+}
+
+void ScreenView::initialize(bool bluetooth) {
+  bluetooth_ = bluetooth;
   auto* screen = lv_screen_active();
   lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), 0);
   lv_obj_set_style_text_color(screen, lv_color_hex(0xf0f4f8), 0);
@@ -224,7 +245,6 @@ void ScreenView::initialize() {
   lv_obj_set_style_text_color(detail_, lv_color_hex(0xc7d2df), 0);
   progress_ = progressBar(message_, 10, 102, 198);
   empty_ = label(screen, 12, 59, 216, 30);
-  lv_label_set_text(empty_, "No tasks yet");
   lv_obj_set_style_text_align(empty_, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_color(empty_, lv_color_hex(0x9baabd), 0);
   character_ = lv_image_create(screen);
@@ -249,9 +269,15 @@ void ScreenView::initialize() {
   lv_obj_set_style_text_font(conditions_, &smallFont_, 0);
   lv_obj_set_style_text_color(location_, lv_color_hex(0xb1bdcb), 0);
   lv_obj_set_style_text_color(conditions_, lv_color_hex(0x9baabd), 0);
-  connection_ = label(screen, 176, 7, 16, 18);
+  connection_ = label(screen, 161, 7, 34, 18);
+  lv_label_set_text(connection_, bluetooth_ ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB);
   lv_obj_set_style_text_font(connection_, &smallFont_, 0);
   lv_obj_set_style_text_align(connection_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_transform_pivot_x(connection_, lv_pct(50), 0);
+  // Scale around the lower edge of each Montserrat symbol.
+  lv_obj_set_style_transform_pivot_y(connection_, bluetooth_ ? 18 : 16, 0);
+  lv_obj_set_style_transform_scale(connection_, LV_SCALE_NONE * 5 / 4, 0);
+  lv_obj_add_event_cb(connection_, drawConnectionSlash, LV_EVENT_DRAW_MAIN_END, nullptr);
   page_ = label(screen, 197, 7, 31, 18);
   lv_label_set_recolor(page_, true);
   lv_obj_set_style_text_font(page_, &smallFont_, 0);
@@ -380,6 +406,8 @@ void ScreenView::render(const RenderModel& model) {
     }
   }
   if (model.kind == RenderModel::Kind::kEmpty) {
+    lv_label_set_text(empty_, model.connected ? "No tasks yet" :
+                      bluetooth_ ? "BLE offline" : "USB offline");
     lv_obj_remove_flag(empty_, LV_OBJ_FLAG_HIDDEN);
   } else if (notification) {
     lv_obj_remove_flag(message_, LV_OBJ_FLAG_HIDDEN);
@@ -407,8 +435,8 @@ void ScreenView::render(const RenderModel& model) {
       lv_obj_set_style_bg_color(progress_, color, LV_PART_INDICATOR);
     }
   }
-  lv_label_set_text(connection_, model.connected ? LV_SYMBOL_USB : LV_SYMBOL_CLOSE);
   lv_obj_set_style_text_color(connection_, lv_color_hex(model.connected ? 0x82dcb4 : 0x718093), 0);
+  lv_obj_set_state(connection_, LV_STATE_USER_1, !model.connected);
   const auto& weather = model.weather;
   lv_label_set_text(location_, weather.has_temperature_c ? weather.location :
       model.weatherAlertActive ? model.weatherAlert.location : "Weather");

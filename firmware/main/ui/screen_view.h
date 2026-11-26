@@ -9,7 +9,7 @@ namespace info_tv {
 class ScreenView {
  public:
   /** Create the screen and persistent widgets on the UI task. */
-  void initialize();
+  void initialize(bool bluetooth = false);
   /** Apply one render model without reconstructing the widget tree. */
   void render(const RenderModel& model);
   /** Update the visual touch indicator badge (brief feedback for touch and click events). */
@@ -26,6 +26,8 @@ class ScreenView {
   lv_obj_t* progressBar(lv_obj_t* parent, int x, int y, int width);
   /** Draw the bounded local weather symbol using LVGL vector primitives. */
   static void drawWeatherIcon(lv_event_t* event);
+  /** Draw a slash across the connection icon while the device is offline. */
+  static void drawConnectionSlash(lv_event_t* event);
   lv_font_t smallFont_{};
   lv_obj_t* header_ = nullptr;
   lv_obj_t* headerUnit_ = nullptr;
@@ -41,6 +43,7 @@ class ScreenView {
   lv_obj_t* page_ = nullptr;
   lv_obj_t* connection_ = nullptr;
   lv_obj_t* empty_ = nullptr;
+  bool bluetooth_ = false;
   lv_obj_t* location_ = nullptr;
   lv_obj_t* temperature_ = nullptr;
   lv_obj_t* conditions_ = nullptr;

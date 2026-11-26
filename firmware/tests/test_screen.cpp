@@ -102,15 +102,51 @@ void checkBounds(lv_obj_t* parent = lv_screen_active()) {
 }
 
 /** Locate a visible label by content to detect text corruption across updates. */
-bool hasLabel(const char* text, lv_obj_t* parent = lv_screen_active()) {
+lv_obj_t* findLabel(const char* text, lv_obj_t* parent = lv_screen_active()) {
   for (uint32_t index = 0; index < lv_obj_get_child_count(parent); ++index) {
     auto* child = lv_obj_get_child(parent, index);
     if (!lv_obj_is_visible(child)) continue;
     if (lv_obj_check_type(child, &lv_label_class) &&
-        !std::strcmp(lv_label_get_text(child), text)) return true;
-    if (hasLabel(text, child)) return true;
+        !std::strcmp(lv_label_get_text(child), text)) return child;
+    if (auto* found = findLabel(text, child)) return found;
   }
-  return false;
+  return nullptr;
+}
+
+/** Check whether the requested label is visible. */
+bool hasLabel(const char* text) {
+  return findLabel(text) != nullptr;
+}
+
+/** Verify that the selected transport symbol uses the expected connection color. */
+void checkConnectionIcon(const char* symbol, uint32_t color) {
+  auto* icon = findLabel(symbol);
+  CHECK(icon);
+  CHECK(lv_color_eq(lv_obj_get_style_text_color(icon, LV_PART_MAIN), lv_color_hex(color)));
+}
+
+/** Verify the connected symbol is enlarged around its original lower edge. */
+void checkConnectionIconBounds(const Capture& capture, int width, int top, int bottom) {
+  lv_area_t ink{195, 25, 0, 0};
+  for (int y = 0; y < 25; ++y) {
+    for (int x = 161; x < 195; ++x) {
+      const size_t pixel = (y * 240 + x) * 3;
+      if (!capture.pixels[pixel] && !capture.pixels[pixel + 1] && !capture.pixels[pixel + 2])
+        continue;
+      ink.x1 = std::min(ink.x1, x);
+      ink.x2 = std::max(ink.x2, x);
+      ink.y1 = std::min(ink.y1, y);
+      ink.y2 = std::max(ink.y2, y);
+    }
+  }
+  CHECK(lv_area_get_width(&ink) == width && ink.y1 == top && ink.y2 == bottom);
+}
+
+/** Check a slash endpoint outside the underlying glyph in the rendered pixels. */
+void checkConnectionSlash(const Capture& capture, bool offline) {
+  const size_t pixel = (6 * 240 + 188) * 3;
+  const bool visible = capture.pixels[pixel] || capture.pixels[pixel + 1] || capture.pixels[pixel + 2];
+  CHECK(visible == offline);
 }
 
 /** Count visible progress tracks, optionally requiring one reported value. */
@@ -207,7 +243,7 @@ void checkTouchIndicator(info_tv::ScreenView& screen, Capture& capture) {
 }
 
 /** Verify manual partial refresh cannot be bypassed by the LVGL timer handler. */
-void checkPartialAnimation() {
+void checkPartialAnimation(const std::string& prefix) {
   Capture capture;
   std::array<uint8_t, 240 * 24 * 3> buffer{};
   auto* display = lv_display_create(240, 240);
@@ -217,13 +253,18 @@ void checkPartialAnimation() {
   lv_display_set_flush_cb(display, flush);
   lv_display_delete_refr_timer(display);
   info_tv::ScreenView screen;
-  screen.initialize();
-  screen.render(info_tv::RenderModel{});
+  screen.initialize(true);
+  info_tv::RenderModel model{};
+  screen.render(model);
   lv_tick_inc(100);
   lv_timer_handler();
   CHECK(capture.pixelsFlushed == 0);
   lv_display_refr_timer(nullptr);
   CHECK(capture.pixelsFlushed == 240 * 240);
+  CHECK(hasLabel("BLE offline"));
+  checkConnectionIcon(LV_SYMBOL_BLUETOOTH, 0x718093);
+  checkConnectionSlash(capture, true);
+  save(capture, prefix + "-ble-offline.ppm");
   const auto baseline = capture.pixels;
   capture.pixelsFlushed = 0;
   CHECK(screen.animate(5030));
@@ -249,6 +290,13 @@ void checkPartialAnimation() {
   lv_display_refr_timer(nullptr);
   CHECK(capture.pixelsFlushed == 80 * 84 && capture.pixels == baseline);
   checkTouchIndicator(screen, capture);
+  model.connected = true;
+  screen.render(model);
+  lv_display_refr_timer(nullptr);
+  checkConnectionIcon(LV_SYMBOL_BLUETOOTH, 0x82dcb4);
+  checkConnectionIconBounds(capture, 13, 6, 24);
+  checkConnectionSlash(capture, false);
+  save(capture, prefix + "-ble-online.ppm");
   lv_display_delete(display);
 }
 
@@ -327,9 +375,12 @@ int main(int argc, char** argv) {
   CHECK(hasLabel("RUN") && hasLabel("WAIT") && hasLabel("FAIL"));
   CHECK(hasLabel(LV_SYMBOL_OK));
   CHECK(hasLabel("23\xc2\xb0" "C") && !hasLabel("Clear"));
-  CHECK(hasLabel(LV_SYMBOL_USB) && !hasLabel("USB online"));
+  checkConnectionIcon(LV_SYMBOL_USB, 0x82dcb4);
+  CHECK(!hasLabel("USB offline"));
   CHECK(visibleBars() == 1 && visibleBars(42) == 1);
   lv_refr_now(display);
+  checkConnectionIconBounds(capture, 22, 9, 22);
+  checkConnectionSlash(capture, false);
   save(capture, std::string(argv[1]) + "-overview.ppm");
   auto agents = model;
   const char* sources[] = {"codex", "zcode", "agy"};
@@ -421,8 +472,9 @@ int main(int argc, char** argv) {
   checkBounds();
   CHECK(hasLabel("RUN"));
   CHECK(visibleBars() == 0);
-  CHECK(hasLabel(LV_SYMBOL_CLOSE) && !hasLabel(LV_SYMBOL_USB));
+  checkConnectionIcon(LV_SYMBOL_USB, 0x718093);
   lv_refr_now(display);
+  checkConnectionSlash(capture, true);
   save(capture, std::string(argv[1]) + "-offline.ppm");
   model.kind = info_tv::RenderModel::Kind::kNotification;
   model.connected = true;
@@ -459,6 +511,11 @@ int main(int argc, char** argv) {
   screen.render(model);
   checkBounds();
   CHECK(hasLabel("No tasks yet") && !hasLabel("#edf2f7 1#/3"));
+  model.connected = false;
+  screen.render(model);
+  CHECK(hasLabel("USB offline"));
+  model.connected = true;
+  screen.render(model);
   CHECK(!hasLabel("Clear"));
   CHECK(!hasLabel("last: running"));
   CHECK(visibleBars() == 0);
@@ -599,6 +656,6 @@ int main(int argc, char** argv) {
   CHECK(hasLabel("深圳构建"));
   captureFontSpecimen(display, capture, argv[1]);
   lv_display_delete(display);
-  checkPartialAnimation();
+  checkPartialAnimation(argv[1]);
   lv_deinit();
 }
