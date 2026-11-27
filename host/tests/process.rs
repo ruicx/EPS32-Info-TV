@@ -1,7 +1,7 @@
 //! Real executable tests for crash recovery, YAML lookup, and hook outbox delivery.
 
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -108,16 +108,25 @@ fn start_producer(directory: &Path) -> (Process, TaskEvent) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut process = Process(
-        command
-            .args(["--exact", "agy_parent_process", "--ignored"])
-            .env("INFO_TV_TEST_PRODUCER", directory)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("producer"),
-    );
+    command
+        .args(["--exact", "agy_parent_process", "--ignored"])
+        .env("INFO_TV_TEST_PRODUCER", directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // A concurrent fork can briefly hold the copied executable open for writing.
+    let spawn_deadline = Instant::now() + Duration::from_secs(1);
+    let mut process = loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy
+                    && Instant::now() < spawn_deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => break Process(result.expect("producer")),
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(10);
     while !directory.join("ready").exists() {
         assert!(process.0.try_wait().expect("producer status").is_none());
