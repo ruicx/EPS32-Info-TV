@@ -1,9 +1,9 @@
 #include "power/power_policy.h"
 
 namespace info_tv {
-PowerPolicy::PowerPolicy(WakeReason reason, uint64_t nowMs)
+PowerPolicy::PowerPolicy(WakeReason reason, uint64_t nowMs, bool bluetooth)
     : preview_(reason == WakeReason::kTouch), probing_(reason == WakeReason::kTimer),
-      silent_(reason == WakeReason::kTimer), probeDeadlineMs_(nowMs + 5000) {
+      silent_(reason == WakeReason::kTimer), probeDeadlineMs_(nowMs + (bluetooth ? 12000 : 5000)) {
   if (reason != WakeReason::kCold) {
     action_ = info_tv_v1_LockAction_LOCK_ACTION_DEEP_SLEEP;
     locked_ = true;

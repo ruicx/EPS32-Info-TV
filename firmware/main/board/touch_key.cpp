@@ -1,6 +1,10 @@
 #include "board/touch_key.h"
 
 #include <algorithm>
+#if defined(INFO_TV_TOUCH_TRACE)
+#include <cinttypes>
+#include <cstdio>
+#endif
 
 #include "board/board_config.h"
 
@@ -32,6 +36,11 @@ bool onTouchInactive(touch_sensor_handle_t /*sensHandle*/,
 #endif
 
 namespace info_tv {
+namespace {
+constexpr int32_t kReleaseThreshold = 18;
+constexpr uint64_t kReleaseReboundMs = 120;
+constexpr uint64_t kStuckTouchMs = 10000;
+}  // namespace
 
 bool TouchKey::initialize() {
 #if defined(ESP_PLATFORM)
@@ -92,7 +101,8 @@ void TouchKey::restoreAfterWake(uint32_t baseline, bool consumeTouch) {
   consumeWakeTouch_ = consumeTouch;
   wakeReleaseSinceMs_ = 0;
   swTouched_ = pendingTouched_ = false;
-  baselineRising_ = false;
+  releaseReboundSinceMs_ = 0;
+  baselineFalling_ = false;
   sampleCount_ = sampleIndex_ = 0;
   detector_.reset();
   touched_.store(false, std::memory_order_relaxed);
@@ -115,7 +125,8 @@ ButtonEvent TouchKey::updateSample(uint32_t smooth, uint64_t nowMs) {
   if (!smooth) {
     sampleCount_ = 0;
     pendingTouched_ = swTouched_;
-    baselineRising_ = false;
+    releaseReboundSinceMs_ = 0;
+    baselineFalling_ = false;
     wakeReleaseSinceMs_ = 0;
     return ButtonEvent::kNone;
   }
@@ -127,12 +138,15 @@ ButtonEvent TouchKey::updateSample(uint32_t smooth, uint64_t nowMs) {
   auto sorted = samples_;
   std::sort(sorted.begin(), sorted.end());
   const uint32_t filtered = sorted[1];
+#if defined(INFO_TV_TOUCH_TRACE)
+  lastMedian_ = filtered;
+#endif
   if (baseline_ == 0) baseline_ = filtered;
   trackBaseline(filtered, nowMs);
-  const int32_t drop = static_cast<int32_t>(baseline_) - static_cast<int32_t>(filtered);
-  if (filterWakeTouch(drop < 18, nowMs)) return ButtonEvent::kNone;
-  confirmTouchEdge(drop, nowMs);
-  if (swTouched_ && nowMs - touchStartMs_ > 5000) {
+  const int32_t rise = static_cast<int32_t>(filtered) - static_cast<int32_t>(baseline_);
+  if (filterWakeTouch(rise < kReleaseThreshold, nowMs)) return ButtonEvent::kNone;
+  confirmTouchEdge(filtered, rise, nowMs);
+  if (swTouched_ && nowMs - touchStartMs_ > kStuckTouchMs) {
     swTouched_ = pendingTouched_ = false;
     baseline_ = filtered;
     detector_.reset();
@@ -142,19 +156,19 @@ ButtonEvent TouchKey::updateSample(uint32_t smooth, uint64_t nowMs) {
 }
 
 void TouchKey::trackBaseline(uint32_t filtered, uint64_t nowMs) {
-  if (!swTouched_ && filtered > baseline_ + 25) {
-    if (!baselineRising_) {
-      baselineRising_ = true;
-      baselineRiseSinceMs_ = nowMs;
-    } else if (nowMs - baselineRiseSinceMs_ >= 15) {
+  if (!swTouched_ && baseline_ > filtered + 25) {
+    if (!baselineFalling_) {
+      baselineFalling_ = true;
+      baselineFallSinceMs_ = nowMs;
+    } else if (nowMs - baselineFallSinceMs_ >= 15) {
       baseline_ = filtered;
-      baselineRising_ = false;
+      baselineFalling_ = false;
     }
   } else {
-    baselineRising_ = false;
+    baselineFalling_ = false;
   }
   // Keep tracking during wake consumption so an idle offset cannot latch the filter.
-  const bool idleReading = filtered >= baseline_ || baseline_ - filtered < thresh_;
+  const bool idleReading = filtered <= baseline_ || filtered - baseline_ < thresh_;
   if (!swTouched_ && !pendingTouched_ && (consumeWakeTouch_ || idleReading) &&
       nowMs - lastAdaptMs_ >= 100) {
     lastAdaptMs_ = nowMs;
@@ -163,10 +177,20 @@ void TouchKey::trackBaseline(uint32_t filtered, uint64_t nowMs) {
   }
 }
 
-void TouchKey::confirmTouchEdge(int32_t drop, uint64_t nowMs) {
+void TouchKey::confirmTouchEdge(uint32_t filtered, int32_t rise, uint64_t nowMs) {
+  if (swTouched_ && rise > peakTouchRise_) peakTouchRise_ = rise;
+  const int32_t pressThreshold = static_cast<int32_t>(thresh_);
+  // A strong tap can leave a shifted idle level after most of the rise has fallen away.
+  const int32_t recoveryLimit = std::max(pressThreshold, peakTouchRise_ / 4);
+  const bool rebounded = swTouched_ && rise < recoveryLimit &&
+                         rise <= peakTouchRise_ - pressThreshold;
+  if (!rebounded) releaseReboundSinceMs_ = 0;
+  else if (!releaseReboundSinceMs_) releaseReboundSinceMs_ = nowMs;
+
   bool candidate = swTouched_;
-  if (drop >= static_cast<int32_t>(thresh_)) candidate = true;
-  else if (drop < 18) candidate = false;
+  if (rise < kReleaseThreshold || (rebounded && nowMs - releaseReboundSinceMs_ >= kReleaseReboundMs))
+    candidate = false;
+  else if (rise >= pressThreshold) candidate = true;
 
   if (candidate == swTouched_) {
     pendingTouched_ = swTouched_;
@@ -175,7 +199,12 @@ void TouchKey::confirmTouchEdge(int32_t drop, uint64_t nowMs) {
     pendingSinceMs_ = nowMs;
   } else if (nowMs - pendingSinceMs_ >= 15) {
     swTouched_ = candidate;
-    if (swTouched_) touchStartMs_ = nowMs;
+    if (swTouched_) {
+      touchStartMs_ = nowMs;
+      peakTouchRise_ = rise;
+    } else if (rise >= kReleaseThreshold) {
+      baseline_ = filtered;
+    }
   }
 }
 
@@ -192,5 +221,21 @@ bool TouchKey::filterWakeTouch(bool released, uint64_t nowMs) {
   touched_.store(false, std::memory_order_relaxed);
   return true;
 }
+
+#if defined(INFO_TV_TOUCH_TRACE)
+void TouchKey::formatTrace(char* buffer, std::size_t capacity) const {
+  uint32_t raw = 0;
+  const auto channel = static_cast<touch_channel_handle_t>(chanHandle_);
+  if (channel && touch_channel_read_data(channel, TOUCH_CHAN_DATA_TYPE_RAW, &raw) != ESP_OK) raw = 0;
+  const uint32_t median = sampleCount_ == samples_.size() ? lastMedian_ : 0;
+  const int32_t rise = median ? static_cast<int32_t>(median) - static_cast<int32_t>(baseline_) : 0;
+  std::snprintf(buffer, capacity,
+                "raw=%" PRIu32 " smooth=%" PRIu32 " median=%" PRIu32 " baseline=%" PRIu32
+                " rise=%" PRId32 " peak=%" PRId32 " hw=%d pressed=%d pending=%d rebound=%d wake=%d",
+                raw, sampleCount_ ? lastSmooth_ : 0, median, baseline_, rise, peakTouchRise_,
+                isrTouched_.load(std::memory_order_relaxed), isTouched(), pendingTouched_,
+                releaseReboundSinceMs_ != 0, consumeWakeTouch_);
+}
+#endif
 
 }  // namespace info_tv

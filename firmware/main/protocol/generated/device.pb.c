@@ -24,6 +24,9 @@ PB_BIND(info_tv_v1_DeviceSettings, info_tv_v1_DeviceSettings, AUTO)
 PB_BIND(info_tv_v1_PowerSettings, info_tv_v1_PowerSettings, AUTO)
 
 
+PB_BIND(info_tv_v1_TransportSettings, info_tv_v1_TransportSettings, AUTO)
+
+
 PB_BIND(info_tv_v1_StatusView, info_tv_v1_StatusView, AUTO)
 
 

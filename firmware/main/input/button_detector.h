@@ -11,10 +11,11 @@ enum class ButtonEvent {
   kNone,
   kSingleClick,
   kDoubleClick,
+  kLongPress,
 };
 
 /**
- * @brief Debounced click and double-click state machine.
+ * @brief Debounced click and long-press state machine.
  *
  * Implements noise debouncing, single-click detection, and double-click detection.
  * Designed to be completely decoupled from hardware drivers and FreeRTOS for testability.
@@ -40,7 +41,7 @@ class ButtonDetector {
    *
    * @param isPressed Current hardware press/touch level.
    * @param nowMs Current monotonic timestamp in milliseconds.
-   * @return Detected button event (kNone, kSingleClick, or kDoubleClick).
+   * @return Detected click or long-press event.
    */
   ButtonEvent update(bool isPressed, uint64_t nowMs);
 

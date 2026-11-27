@@ -59,10 +59,11 @@ void testDoubleClick() {
   CHECK(detector.update(false, 700) == info_tv::ButtonEvent::kNone);
 }
 
-void testLongPressIgnored() {
+/** Verify that only a full two-second hold emits one mode change on release. */
+void testLongPress() {
   info_tv::ButtonDetector detector(25, 350, 300);
 
-  // Held longer than maxClickMs (350ms)
+  // A hold past the click threshold but shorter than two seconds does nothing.
   CHECK(detector.update(true, 100) == info_tv::ButtonEvent::kNone);
   CHECK(detector.update(true, 400) == info_tv::ButtonEvent::kNone);
   CHECK(detector.update(true, 500) == info_tv::ButtonEvent::kNone);
@@ -70,6 +71,12 @@ void testLongPressIgnored() {
   // Release after long hold: no click emitted
   CHECK(detector.update(false, 600) == info_tv::ButtonEvent::kNone);
   CHECK(detector.update(false, 1000) == info_tv::ButtonEvent::kNone);
+  CHECK(detector.update(true, 1600) == info_tv::ButtonEvent::kNone);
+  CHECK(detector.update(true, 1951) == info_tv::ButtonEvent::kNone);
+  CHECK(detector.update(true, 3599) == info_tv::ButtonEvent::kNone);
+  CHECK(detector.update(true, 3600) == info_tv::ButtonEvent::kNone);
+  CHECK(detector.update(false, 3600) == info_tv::ButtonEvent::kLongPress);
+  CHECK(detector.update(false, 3901) == info_tv::ButtonEvent::kNone);
 }
 
 void testReset() {
@@ -90,7 +97,7 @@ int main() {
   testDebounceFilter();
   testSingleClick();
   testDoubleClick();
-  testLongPressIgnored();
+  testLongPress();
   testReset();
   std::cout << "All button detector tests passed.\n";
   return 0;

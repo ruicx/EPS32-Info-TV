@@ -6,7 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
-#include "communication/usb_transport.h"
+#include "communication/device_transport.h"
 #include "protocol/framing.h"
 #include "protocol/model.h"
 
@@ -15,7 +15,7 @@ namespace info_tv {
 class DeviceSession {
  public:
   /** Bind the byte driver and bounded application queues. */
-  DeviceSession(UsbTransport& transport, QueueHandle_t commands, QueueHandle_t feedback);
+  DeviceSession(DeviceTransport& transport, QueueHandle_t commands, QueueHandle_t feedback);
   /** Process bounded stream input, feedback, and connectivity events. */
   void poll(uint64_t nowMs);
   /** Force resynchronization after a saturated feedback handoff. */
@@ -24,6 +24,8 @@ class DeviceSession {
  private:
   /** Decode and dispatch one verified payload. */
   void dispatch(uint64_t nowMs);
+  /** Persist and acknowledge the requested mode before restarting the device. */
+  void switchTransport(const Envelope& command);
   /** Send the reusable outgoing envelope as a bounded binary frame. */
   void send();
   /** Assign a unique boot-local feedback identity. */
@@ -32,7 +34,7 @@ class DeviceSession {
   void sendFeedback(const Feedback& feedback);
   /** Report a transport-side rejection for a fully decoded command. */
   void reject(const Envelope& command, info_tv_v1_ErrorCode code, const char* detail);
-  UsbTransport& transport_;
+  DeviceTransport& transport_;
   QueueHandle_t commands_;
   QueueHandle_t feedback_;
   FrameDecoder decoder_;

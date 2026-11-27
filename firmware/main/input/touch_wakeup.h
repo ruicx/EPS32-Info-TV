@@ -12,7 +12,7 @@ typedef struct {
   bool armed;
 } TouchWakeState;
 
-/** Calibrate three stable sleep samples, then require three below-baseline samples to wake. */
+/** Calibrate three stable sleep samples, then require three above-baseline samples to wake. */
 static inline bool updateTouchWake(TouchWakeState* state, uint32_t sample) {
   if (!sample || !state->baseline) return false;
   if (!state->armed) {
@@ -22,19 +22,19 @@ static inline bool updateTouchWake(TouchWakeState* state, uint32_t sample) {
       state->baseline = sample;
       state->releaseSamples = 1;
     } else {
-      if (sample > state->baseline) state->baseline = sample;
+      if (sample < state->baseline) state->baseline = sample;
       ++state->releaseSamples;
     }
     if (state->releaseSamples >= 3) state->armed = true;
     return false;
   }
-  if (sample > state->baseline) state->baseline = sample;
-  const uint32_t drop = state->baseline - sample;
-  state->activeSamples = drop >= 35 ? state->activeSamples + 1 : 0;
+  if (sample < state->baseline) state->baseline = sample;
+  const uint32_t rise = sample - state->baseline;
+  state->activeSamples = rise >= 35 ? state->activeSamples + 1 : 0;
   if (state->activeSamples >= 3) return true;
-  if (drop < 18 && ++state->idleSamples >= 5) {
+  if (rise < 18 && ++state->idleSamples >= 5) {
     state->idleSamples = 0;
-    if (state->baseline > sample) --state->baseline;
+    if (state->baseline < sample) ++state->baseline;
   }
   return false;
 }

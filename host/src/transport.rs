@@ -1,6 +1,6 @@
 //! Async byte I/O isolated from business state, with generation-tagged reconnects.
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use anyhow::{Result, bail};
 use prost::Message;
@@ -8,17 +8,44 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{mpsc, watch},
+    time::Instant,
 };
 use tokio_serial::{SerialPortBuilderExt, SerialPortType};
 
 use crate::{
-    config::Settings,
+    config::{Settings, Transport},
     protocol::{self, FrameDecoder, pb},
 };
 
+#[cfg(windows)]
+mod bluetooth;
+
+trait Link {
+    const TRANSPORT: Transport;
+    const WRITE_TIMEOUT: Duration;
+
+    fn read(&mut self, buffer: &mut [u8]) -> impl Future<Output = Result<usize>> + Send;
+    fn write(&mut self, bytes: &[u8]) -> impl Future<Output = Result<()>> + Send;
+}
+
+struct StreamLink<R, W>(R, W);
+
+impl<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send> Link for StreamLink<R, W> {
+    const TRANSPORT: Transport = Transport::Usb;
+    const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
+    async fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
+        Ok(self.0.read(buffer).await?)
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        Ok(self.1.write_all(bytes).await?)
+    }
+}
+
 /// A connection event tagged so a replaced stream cannot supply stale feedback.
 pub enum Event {
-    Connected(u64),
+    Connected(u64, Transport),
     Feedback(u64, Box<pb::Envelope>),
     Disconnected(u64, String),
 }
@@ -26,6 +53,7 @@ pub enum Event {
 /// A bounded I/O request from the coordinator.
 pub enum Command {
     Send(u64, Box<pb::Envelope>),
+    SendBefore(u64, Box<pb::Envelope>, Instant),
     Reconnect(u64),
 }
 
@@ -64,34 +92,56 @@ pub fn resolve(settings: &Settings) -> Result<String> {
 
 /// Own one duplex stream until cancellation, explicit reconnect, or an I/O failure.
 pub async fn run_stream<R, W>(
-    mut read: R,
-    mut write: W,
+    read: R,
+    write: W,
     generation: u64,
     events: &mpsc::Sender<Event>,
     commands: &mut mpsc::Receiver<Command>,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<()>
 where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
 {
-    events.send(Event::Connected(generation)).await?;
+    run_link(StreamLink(read, write), generation, events, commands, stop).await
+}
+
+/// Frame both byte transports and isolate feedback by connection generation.
+async fn run_link<L: Link>(
+    mut link: L,
+    generation: u64,
+    events: &mpsc::Sender<Event>,
+    commands: &mut mpsc::Receiver<Command>,
+    stop: &mut watch::Receiver<bool>,
+) -> Result<()> {
+    events
+        .send(Event::Connected(generation, L::TRANSPORT))
+        .await?;
     let mut decoder = FrameDecoder::default();
     let mut buffer = [0u8; 4096];
     loop {
         tokio::select! {
             biased;
             _ = stop.changed() => return Ok(()),
-            command = commands.recv() => match command {
-                Some(Command::Reconnect(id)) if id == generation => bail!("Coordinator requested reconnect"),
-                Some(Command::Send(id, envelope)) if id == generation => {
-                    let bytes = protocol::encode_frame(&envelope.encode_to_vec())?;
-                    tokio::time::timeout(Duration::from_millis(500), write.write_all(&bytes)).await??;
+            command = commands.recv() => {
+                let (envelope, timeout) = match command {
+                    Some(Command::Reconnect(id)) if id == generation => bail!("Coordinator requested reconnect"),
+                    Some(Command::Send(id, envelope)) if id == generation => (envelope, L::WRITE_TIMEOUT),
+                    Some(Command::SendBefore(id, envelope, deadline)) if id == generation => {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() { continue; }
+                        (envelope, remaining.min(L::WRITE_TIMEOUT))
+                    }
+                    None => return Ok(()),
+                    _ => continue,
+                };
+                let bytes = protocol::encode_frame(&envelope.encode_to_vec())?;
+                tokio::select! {
+                    _ = stop.changed() => return Ok(()),
+                    result = tokio::time::timeout(timeout, link.write(&bytes)) => result??,
                 }
-                None => return Ok(()),
-                _ => {},
             },
-            count = read.read(&mut buffer) => {
+            count = link.read(&mut buffer) => {
                 let count = count?;
                 if count == 0 { bail!("Device stream closed"); }
                 for payload in decoder.feed(&buffer[..count]) {
@@ -107,7 +157,7 @@ where
     }
 }
 
-/// Discover, open, and reconnect the serial stream while honoring bounded shutdown.
+/// Discover, open, and reconnect the configured link while honoring bounded shutdown.
 pub async fn run(
     settings: Settings,
     events: mpsc::Sender<Event>,
@@ -115,10 +165,32 @@ pub async fn run(
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
     let mut generation = 0u64;
+    let automatic = settings.transport == Transport::Auto;
+    let mut kind = if automatic {
+        Transport::Usb
+    } else {
+        settings.transport
+    };
     while !*stop.borrow() {
         generation += 1;
         let copy = settings.clone();
         let attempt = async {
+            if kind == Transport::Bluetooth {
+                #[cfg(windows)]
+                {
+                    use anyhow::Context;
+                    let discovery_timeout = Duration::from_secs(if automatic { 8 } else { 12 });
+                    let link = tokio::select! {
+                        _ = stop.changed() => return Ok(()),
+                        result = tokio::time::timeout(discovery_timeout, bluetooth::BluetoothLink::open()) => {
+                            result.context("Timed out looking for the paired Bluetooth display")??
+                        },
+                    };
+                    return run_link(link, generation, &events, &mut commands, &mut stop).await;
+                }
+                #[cfg(not(windows))]
+                bail!("The Bluetooth transport requires Windows");
+            }
             let path = tokio::task::spawn_blocking(move || resolve(&copy)).await??;
             let stream = tokio_serial::new(path, 115200)
                 .dtr_on_open(false)
@@ -136,6 +208,13 @@ pub async fn run(
         .await;
         if *stop.borrow() {
             break;
+        }
+        if automatic {
+            kind = if kind == Transport::Usb {
+                Transport::Bluetooth
+            } else {
+                Transport::Usb
+            };
         }
         let reason = attempt
             .err()

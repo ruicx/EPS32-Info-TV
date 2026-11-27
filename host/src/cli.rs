@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     config::{self, Settings},
+    device::DeviceMode,
     hooks::HookArgs,
 };
 
@@ -50,11 +51,21 @@ pub enum Command {
         #[arg(value_parser = clap::value_parser!(u32).range(0..=100))]
         brightness_percent: Option<u32>,
     },
+    Transport {
+        #[command(subcommand)]
+        command: TransportCommand,
+    },
     Hook(HookArgs),
     Autostart {
         #[command(subcommand)]
         command: crate::autostart::AutostartCommand,
     },
+}
+
+/// Switch the display's persisted transport mode.
+#[derive(Subcommand)]
+pub enum TransportCommand {
+    Set { mode: DeviceMode },
 }
 
 /// Startup-only overrides and an explicit state directory for isolated deployments.
@@ -186,6 +197,7 @@ pub fn settings(args: &ServeArgs) -> Result<(Settings, Option<PathBuf>)> {
         &config::installation_directory()?,
     )?;
     if let Some(port) = &args.serial_port {
+        settings.transport = config::Transport::Usb;
         settings.serial_port = port.clone();
     }
     if let Some(port) = args.http_port {
@@ -249,6 +261,13 @@ pub fn client(cli: Cli) -> Result<()> {
             }
             None => ("GET", "/v1/device/settings".into(), None),
         },
+        Command::Transport {
+            command: TransportCommand::Set { mode },
+        } => (
+            "PUT",
+            "/v1/device/transport".into(),
+            Some(json!({"mode": mode})),
+        ),
         _ => anyhow::bail!("Expected an HTTP client command"),
     };
     let client = reqwest::blocking::Client::builder()

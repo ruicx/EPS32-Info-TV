@@ -11,6 +11,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
+    device::DeviceMode,
     runtime::{Handle, Operation},
     tasks::{AdmissionError, TaskEvent},
     weather::{AlertRequest, WeatherRequest},
@@ -45,6 +46,13 @@ struct Brightness {
     brightness_percent: u32,
 }
 
+/// Absolute target for the display's next boot.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransportSettings {
+    mode: DeviceMode,
+}
+
 /// Build local routes without opening a listener or storing mutable global state.
 pub fn router(handle: Handle) -> Router {
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(64));
@@ -54,6 +62,7 @@ pub fn router(handle: Handle) -> Router {
         .route("/v1/tasks/{card_id}", delete(close))
         .route("/v1/device", get(status))
         .route("/v1/device/settings", get(settings).put(brightness))
+        .route("/v1/device/transport", axum::routing::put(set_transport))
         .route(
             "/v1/weather",
             get(weather).put(set_weather).delete(clear_weather),
@@ -142,6 +151,12 @@ async fn brightness(
                 .await?,
         ),
     ))
+}
+async fn set_transport(
+    State(h): State<Handle>,
+    value: Result<Json<TransportSettings>, JsonRejection>,
+) -> Result<Json<Value>, AdmissionError> {
+    Ok(Json(h.set_transport(body(value)?.mode).await?))
 }
 async fn weather(State(h): State<Handle>) -> Result<Json<Value>, AdmissionError> {
     Ok(Json(h.request(Operation::Weather).await?))

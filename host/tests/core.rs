@@ -8,7 +8,7 @@ use axum::{
     http::Request,
 };
 use info_tv::{
-    config::{LockAction, Settings},
+    config::{LockAction, Settings, Transport},
     http,
     protocol::{self, pb},
     runtime::{Coordinator, Handle, Operation},
@@ -127,6 +127,8 @@ fn yaml_discovery_strictness_and_precedence() {
         "usb_pid: -1",
         "serial_port: 123",
         "serial_port: null",
+        "transport: wifi",
+        "transport: null",
         "unknown: true",
         "completed_retention_seconds: 0",
         "weather: {location: City, latitude: 91, longitude: 0}",
@@ -137,6 +139,46 @@ fn yaml_discovery_strictness_and_precedence() {
             Settings::load(None, cwd, cwd).is_err(),
             "accepted invalid YAML: {invalid}"
         );
+    }
+}
+
+/// Omitted transport follows the platform default; explicit choices win.
+#[test]
+fn bluetooth_transport_selection() {
+    let directory = TempDir::new().expect("temp");
+    let cwd = directory.path();
+    let default = if cfg!(windows) {
+        Transport::Auto
+    } else {
+        Transport::Usb
+    };
+    assert_eq!(
+        Settings::load(None, cwd, cwd)
+            .expect("defaults")
+            .0
+            .transport,
+        default
+    );
+    std::fs::write(cwd.join("info-tv.yaml"), "{}\n").expect("write");
+    assert_eq!(
+        Settings::load(None, cwd, cwd)
+            .expect("YAML default")
+            .0
+            .transport,
+        default
+    );
+    for (value, expected) in [
+        ("usb", Transport::Usb),
+        ("bluetooth", Transport::Bluetooth),
+        ("auto", Transport::Auto),
+    ] {
+        std::fs::write(cwd.join("info-tv.yaml"), format!("transport: {value}\n")).expect("write");
+        let settings = Settings::load(None, cwd, cwd);
+        if cfg!(windows) || expected == Transport::Usb {
+            assert_eq!(settings.expect("explicit transport").0.transport, expected);
+        } else {
+            assert!(settings.is_err());
+        }
     }
 }
 
@@ -1316,6 +1358,21 @@ async fn rust_http_to_cpp_firmware_core() {
         .expect("firmware feedback timeout")
     };
     wait(host.handle.clone(), |v| v["state"] == "online").await;
+    let (status, result) = host
+        .request(
+            "PUT",
+            "/v1/device/transport",
+            Some(json!({"mode":"bluetooth"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(result, json!({"mode":"bluetooth","applied":true}));
+    assert_eq!(
+        host.request("PUT", "/v1/device/transport", Some(json!({"mode":"auto"})))
+            .await
+            .0,
+        422
+    );
     assert_eq!(
         host.handle
             .request(Operation::Settings)

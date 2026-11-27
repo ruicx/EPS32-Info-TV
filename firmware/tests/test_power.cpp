@@ -39,6 +39,10 @@ int main() {
   CHECK(!probe.backlightAllowed());
   CHECK(!probe.shouldSleep(5999));
   CHECK(probe.shouldSleep(6000)); // Missing host confirmation is bounded.
+  PowerPolicy bluetoothProbe(info_tv::WakeReason::kTimer, 1000, true);
+  CHECK(!bluetoothProbe.backlightAllowed());
+  CHECK(!bluetoothProbe.shouldSleep(12999)); // Allow BLE discovery and synchronization.
+  CHECK(bluetoothProbe.shouldSleep(13000));
   PowerPolicy stillLocked(info_tv::WakeReason::kTimer, 1000);
   stillLocked.configure(kDeep, true);
   CHECK(stillLocked.shouldSleep(1200));
@@ -60,14 +64,14 @@ int main() {
   CHECK(!touchedProbe.touchPressed()); // Further touches do not renew the preview.
 
   TouchWakeState touch{16500, 0, 0, 0, false};
-  for (int i = 0; i < 10; ++i) CHECK(!updateTouchWake(&touch, 16400)); // Held at entry.
+  for (int i = 0; i < 10; ++i) CHECK(!updateTouchWake(&touch, 16600)); // Held at entry.
   for (int i = 0; i < 3; ++i) CHECK(!updateTouchWake(&touch, 16500));
   CHECK(touch.armed);
-  CHECK(!updateTouchWake(&touch, 16400));
+  CHECK(!updateTouchWake(&touch, 16600));
   CHECK(!updateTouchWake(&touch, 16500)); // A noise spike is not a touch.
-  CHECK(!updateTouchWake(&touch, 16400));
-  CHECK(!updateTouchWake(&touch, 16400));
-  CHECK(updateTouchWake(&touch, 16400));
+  CHECK(!updateTouchWake(&touch, 16600));
+  CHECK(!updateTouchWake(&touch, 16600));
+  CHECK(updateTouchWake(&touch, 16600));
   CHECK(!updateTouchWake(&touch, 0));
   // Recorded on hardware after 30 seconds: the sleep baseline shifts by 35 counts.
   TouchWakeState shifted{16611, 0, 0, 0, false};
@@ -75,9 +79,9 @@ int main() {
   CHECK(shifted.armed);
   CHECK(shifted.baseline == 16576);
   for (int i = 0; i < 1000; ++i) CHECK(!updateTouchWake(&shifted, 16576));
-  CHECK(!updateTouchWake(&shifted, 16476));
-  CHECK(!updateTouchWake(&shifted, 16476));
-  CHECK(updateTouchWake(&shifted, 16476));
+  CHECK(!updateTouchWake(&shifted, 16676));
+  CHECK(!updateTouchWake(&shifted, 16676));
+  CHECK(updateTouchWake(&shifted, 16676));
   // A settling ADC must not arm until three readings fit the release-noise band.
   TouchWakeState settling{16611, 0, 0, 0, false};
   for (uint32_t sample : {16611U, 16580U, 16540U, 16500U})

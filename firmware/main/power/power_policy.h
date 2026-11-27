@@ -9,8 +9,9 @@ namespace info_tv {
 /** Device-owned lock policy, silent timer probes, and one touch-wake preview. */
 class PowerPolicy {
  public:
-  /** Start locked after sleep, with a touch preview or a five-second silent probe. */
-  explicit PowerPolicy(WakeReason reason = WakeReason::kCold, uint64_t nowMs = 0);
+  /** Start locked after sleep, allowing extra time for BLE discovery during a timer probe. */
+  explicit PowerPolicy(WakeReason reason = WakeReason::kCold, uint64_t nowMs = 0,
+                       bool bluetooth = false);
   /** Apply an absolute policy; repeated locked samples do not extend the preview. */
   void configure(info_tv_v1_LockAction action, bool locked);
   /** Start the fifteen-second window when content becomes visible on the panel. */

@@ -5,6 +5,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+/// Byte transport used to connect to the display.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    Usb,
+    Bluetooth,
+    Auto,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        if cfg!(windows) { Self::Auto } else { Self::Usb }
+    }
+}
+
 /// Action applied when the current Windows session locks.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -66,10 +81,12 @@ fn retention_default() -> u64 {
     300
 }
 
-/// Immutable configuration, with defaults matching the Python implementation.
+/// Immutable startup settings.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default)]
+    pub transport: Transport,
     #[serde(default = "port_default")]
     pub serial_port: String,
     #[serde(default = "vid_default")]
@@ -93,6 +110,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            transport: Transport::default(),
             serial_port: port_default(),
             usb_vid: vid_default(),
             usb_pid: pid_default(),
@@ -144,6 +162,9 @@ impl Settings {
 
     /// Check ranges before opening storage, ports, or network listeners.
     pub fn validate(&self) -> Result<()> {
+        if !cfg!(windows) && self.transport != Transport::Usb {
+            bail!("Bluetooth and automatic transport selection require Windows");
+        }
         if self.unlock_poll_seconds > 3600 {
             bail!("unlock_poll_seconds must be between 0 and 3600");
         }

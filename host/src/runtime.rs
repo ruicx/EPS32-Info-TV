@@ -5,10 +5,12 @@ use std::{cell::Cell, path::Path, time::Duration};
 use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 use crate::{
     config::{LockAction, Settings},
-    device::DeviceSession,
+    device::{DeviceMode, DeviceSession},
+    protocol::{self, pb, pb::envelope::Body},
     storage::{Database, Storage, StoredState, Timed},
     tasks::{AdmissionError, TaskEvent, TaskState, TaskStore, normalize_uuid},
     transport,
@@ -32,9 +34,19 @@ pub enum Operation {
     WeatherResult(Result<(WeatherRequest, i64), String>),
 }
 
-struct Request {
-    operation: Operation,
-    response: oneshot::Sender<Result<Value, AdmissionError>>,
+type Reply = oneshot::Sender<Result<Value, AdmissionError>>;
+
+enum Request {
+    Operation(Box<Operation>, Reply),
+    SetTransport(DeviceMode, Reply),
+}
+
+/// Correlate one live transport request with the device's saved-mode feedback.
+struct TransportChange {
+    mode: DeviceMode,
+    message_id: String,
+    deadline: Instant,
+    response: Reply,
 }
 
 /// Cloneable bounded ingress handle; success requires the coordinator's reply.
@@ -46,12 +58,20 @@ pub struct Handle {
 impl Handle {
     /// Admit one request or report unavailable; a lost response remains retryable.
     pub async fn request(&self, operation: Operation) -> Result<Value, AdmissionError> {
+        self.send(|response| Request::Operation(Box::new(operation), response))
+            .await
+    }
+
+    /// Resolve only after the device confirms the requested mode or the request fails.
+    pub async fn set_transport(&self, mode: DeviceMode) -> Result<Value, AdmissionError> {
+        self.send(|response| Request::SetTransport(mode, response))
+            .await
+    }
+
+    async fn send(&self, request: impl FnOnce(Reply) -> Request) -> Result<Value, AdmissionError> {
         let (response, receive) = oneshot::channel();
         self.requests
-            .try_send(Request {
-                operation,
-                response,
-            })
+            .try_send(request(response))
             .map_err(|_| AdmissionError::new(503, "Coordinator unavailable or busy"))?;
         receive.await.map_err(|_| {
             AdmissionError::new(
@@ -128,6 +148,7 @@ pub struct Coordinator {
     updater: Value,
     clock: Clock,
     agent_idle_since_ms: Option<i64>,
+    transport_change: Option<TransportChange>,
 }
 
 impl Coordinator {
@@ -214,6 +235,7 @@ impl Coordinator {
                 updater,
                 clock,
                 agent_idle_since_ms: Some(now),
+                transport_change: None,
             },
             Handle { requests: send },
             worker,
@@ -464,6 +486,7 @@ impl Coordinator {
                     }
                 }
                 Err(error) => {
+                    self.fail_transport("Connection lost before the device confirmed the mode");
                     self.device.disconnected(error.to_string());
                     commands.try_send(transport::Command::Reconnect(self.device.generation))?;
                 }
@@ -474,20 +497,26 @@ impl Coordinator {
                 .map_or(Duration::from_secs(86400), |deadline| {
                     Duration::from_millis(deadline.saturating_sub(self.clock.now()).max(0) as u64)
                 });
+            let transport_deadline = self.transport_change.as_ref().map(|change| change.deadline);
             tokio::select! {
                 _ = stop.changed() => break,
                 event = events.recv() => match event {
-                    Some(transport::Event::Connected(generation)) => {
+                    Some(transport::Event::Connected(generation, kind)) => {
+                        self.fail_transport("Connection changed before the device confirmed the mode");
+                        self.device.set_transport(kind);
                         let hello = self.device.connected(generation, self.clock.now());
                         commands.try_send(transport::Command::Send(generation, Box::new(hello)))?;
                     }
                     Some(transport::Event::Feedback(generation, envelope)) if generation == self.device.generation => {
+                        self.transport_feedback(&envelope);
                         if let Err(error) = self.device.feedback(*envelope, &self.stored, self.clock.now()) {
+                            self.fail_transport("Connection lost before the device confirmed the mode");
                             self.device.disconnected(error.to_string());
                             commands.try_send(transport::Command::Reconnect(generation))?;
                         }
                     }
                     Some(transport::Event::Disconnected(generation, reason)) if generation >= self.device.generation => {
+                        self.fail_transport("Connection lost before the device confirmed the mode");
                         self.device.generation = generation;
                         self.device.disconnected(reason);
                     }
@@ -495,15 +524,110 @@ impl Coordinator {
                     _ => {},
                 },
                 _ = tokio::time::sleep(delay) => {},
+                _ = tokio::time::sleep_until(transport_deadline.unwrap_or_else(Instant::now)), if transport_deadline.is_some() => {
+                    self.fail_transport("Device did not confirm the requested transport mode");
+                },
                 _ = maintenance.tick() => self.expire(self.clock.now()).await?,
                 request = self.requests.recv() => match request {
-                    Some(request) => { let result = self.operate(request.operation).await; let _ = request.response.send(result); }
+                    Some(Request::Operation(operation, response)) => {
+                        let _ = response.send(self.operate(*operation).await);
+                    }
+                    Some(Request::SetTransport(mode, response)) => {
+                        self.request_transport(mode, response, &commands);
+                    }
                     None => break,
                 }
             }
         }
         self.requests.close();
+        self.fail_transport("Coordinator stopped before the device confirmed the mode");
         Ok(())
+    }
+
+    /// Send one mode request on the current session without blocking device I/O.
+    fn request_transport(
+        &mut self,
+        mode: DeviceMode,
+        response: Reply,
+        commands: &mpsc::Sender<transport::Command>,
+    ) {
+        let rejection = if !self.device.online() {
+            Some(AdmissionError::new(503, "Device is not online"))
+        } else if !self.device.transport_control {
+            Some(AdmissionError::new(
+                409,
+                "Device firmware does not support transport switching",
+            ))
+        } else if self.transport_change.is_some() {
+            Some(AdmissionError::new(
+                409,
+                "A transport switch is already pending",
+            ))
+        } else {
+            None
+        };
+        if let Some(error) = rejection {
+            let _ = response.send(Err(error));
+            return;
+        }
+        let envelope = protocol::envelope(
+            &self.device.session_id,
+            Body::TransportSettings(pb::TransportSettings {
+                mode: mode.protocol_value(),
+            }),
+        );
+        let message_id = envelope.message_id.clone();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        if commands
+            .try_send(transport::Command::SendBefore(
+                self.device.generation,
+                Box::new(envelope),
+                deadline,
+            ))
+            .is_err()
+        {
+            let _ = response.send(Err(AdmissionError::new(503, "Device transport is busy")));
+            return;
+        }
+        self.transport_change = Some(TransportChange {
+            mode,
+            message_id,
+            deadline,
+            response,
+        });
+    }
+
+    /// Resolve only with correlated Applied feedback for the exact requested mode.
+    fn transport_feedback(&mut self, envelope: &pb::Envelope) {
+        let Some(change) = &self.transport_change else {
+            return;
+        };
+        if envelope.session_id != self.device.session_id {
+            return;
+        }
+        let result = match &envelope.body {
+            Some(Body::Acknowledgment(ack))
+                if ack.in_reply_to == change.message_id
+                    && ack.stage == pb::AckStage::Applied as i32
+                    && ack.transport_mode == Some(change.mode.protocol_value()) =>
+            {
+                Ok(json!({"mode": change.mode, "applied": true}))
+            }
+            Some(Body::Error(error)) if error.in_reply_to == change.message_id => {
+                Err(AdmissionError::new(409, error.detail.clone()))
+            }
+            _ => return,
+        };
+        if let Some(change) = self.transport_change.take() {
+            let _ = change.response.send(result);
+        }
+    }
+
+    /// Report loss of confirmation without assuming the device did not switch.
+    fn fail_transport(&mut self, reason: &str) {
+        if let Some(change) = self.transport_change.take() {
+            let _ = change.response.send(Err(AdmissionError::new(503, reason)));
+        }
     }
 }
 

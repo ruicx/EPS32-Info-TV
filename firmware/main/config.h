@@ -13,4 +13,5 @@ constexpr size_t kRowsPerPage = 3;
 constexpr uint32_t kNotificationValidityMs = 30000;
 constexpr uint32_t kMaximumDurationMs = 60000;
 constexpr uint32_t kHeartbeatTimeoutMs = 3000;
+constexpr uint32_t kBluetoothHeartbeatTimeoutMs = 12000;
 }  // namespace info_tv::policy

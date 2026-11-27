@@ -173,6 +173,47 @@
         }
       }
     },
+    "/v1/device/transport": {
+      "put": {
+        "summary": "Set the display transport mode",
+        "description": "Save the requested mode on the connected display. A mode change causes the display to restart after confirmation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["mode"],
+                "properties": {
+                  "mode": { "type": "string", "enum": ["usb", "bluetooth"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The display confirmed the saved mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["mode", "applied"],
+                  "properties": {
+                    "mode": { "type": "string", "enum": ["usb", "bluetooth"] },
+                    "applied": { "type": "boolean", "enum": [true] }
+                  }
+                }
+              }
+            }
+          },
+          "409": { "description": "The mode switch was rejected or another switch is pending" },
+          "422": { "description": "Invalid mode" },
+          "503": { "description": "Device unavailable or confirmation lost" }
+        }
+      }
+    },
     "/v1/weather": {
       "get": {
         "summary": "Weather Status",

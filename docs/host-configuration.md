@@ -45,13 +45,14 @@ All top-level fields are optional. Omitting a field uses the default below.
 
 | Field | Type | Default | Meaning and allowed values |
 | --- | --- | --- | --- |
+| `transport` | String | `auto` on Windows, `usb` elsewhere | Use `usb` for native USB serial, `bluetooth` for a paired BLE display, or `auto` to follow the display's selected mode. Bluetooth and automatic selection require Windows. Passing `--serial-port` selects USB for that run. |
 | `serial_port` | String | `auto` | Nonempty serial device path or the literal `auto`. Examples: `COM6`, `/dev/ttyACM0`, `/dev/cu.usbmodem...`. Automatic mode selects exactly one port matching both USB IDs. |
 | `usb_vid` | Integer | `0x303A` | USB vendor ID for automatic discovery, from 0 to 65535 inclusive. Accepts an unquoted hexadecimal or decimal integer. Ignored when `serial_port` is an explicit path. |
 | `usb_pid` | Integer | `0x1001` | USB product ID for automatic discovery, with the same range and notation as `usb_vid`. Ignored when `serial_port` is an explicit path. |
 | `http_port` | Integer | `8765` | HTTP listening port, from 1 to 65535 inclusive. The bind address remains `127.0.0.1`. |
 | `completed_retention_seconds` | Integer | `300` | Seconds to retain a completed or interrupted task before removing its card. Must be at least 1; no configured upper limit. Zero does not disable cleanup. |
-| `lock_action` | String | `none` | Windows only when enabled. `none` leaves the device running; `screen_off` turns off the backlight; `deep_sleep` sleeps the main CPU and USB controller, with ULP touch wake and a 15-second preview while locked. |
-| `unlock_poll_seconds` | Integer | `0` | Seconds asleep between silent unlock probes, from 0 to 3600 inclusive. Zero disables timer wake. Effective only with `lock_action: deep_sleep`; ignored for other actions. Startup and USB reconnection add to this interval. |
+| `lock_action` | String | `none` | Windows only when enabled. `none` leaves the device running; `screen_off` turns off the backlight; `deep_sleep` powers down the main CPU and device link, with ULP touch wake and a 15-second preview while locked. |
+| `unlock_poll_seconds` | Integer | `0` | Seconds asleep between silent unlock probes, from 0 to 3600 inclusive. Zero disables timer wake. Effective only with `lock_action: deep_sleep`; ignored for other actions. Startup and link reconnection add to this interval. |
 | `agent_idle_sleep_seconds` | Integer | `0` | Seconds without running or waiting tasks before deep sleep. Zero disables idle sleep; positive values up to 4294967295 require `lock_action: deep_sleep` and nonzero `unlock_poll_seconds`. Use `300` for five minutes. |
 | `weather` | Mapping or `null` | `null` | Enables automatic Open-Meteo retrieval when a valid mapping is supplied. Omit it or use `null` to disable automatic retrieval; manual weather API/CLI commands remain available. |
 
@@ -72,6 +73,50 @@ Inspect candidates using the same file, without opening a serial connection:
 ```powershell
 cargo run --manifest-path host/Cargo.toml --locked -- ports --config host/info-tv.example.yaml
 ```
+
+### Windows Bluetooth
+
+1. Install firmware built with ESP-NimBLE. Fresh builds use the BLE settings in
+   `firmware/sdkconfig.defaults`. For an existing local SDK configuration, enable
+   Bluetooth, select NimBLE, enable NVS persistence for bonding, and use one
+   connection, five bonds, ten persistent CCC descriptors, and a preferred ATT
+   MTU of 247.
+2. With the display awake, hold the top touch key for two seconds and release
+   to switch from USB to BLE. The display restarts and shows the selected mode
+   at the top of the screen. It saves the mode across restarts and deep sleep.
+3. In Windows Bluetooth settings, add the powered display named `info-tv`.
+   Pair one display with that name on the PC. The display can store bonds for up
+   to five computers across reboots and deep sleep, with one active connection
+   at a time.
+4. Start the host with the default `transport: auto`. It tries USB first, uses
+   Bluetooth when USB discovery or the protocol handshake fails, and retries
+   both after a disconnection. The display can use USB for power in either mode.
+   If the YAML explicitly selects USB or Bluetooth, remove that setting or set
+   it to `auto` and restart the host.
+
+In USB mode, the display closes the Bluetooth radio. With a power-only cable
+or no USB data connection to the computer, the display shows `USB offline`
+until a data connection is available. In BLE mode, the display advertises
+when awake and handles display traffic through BLE even with a USB data cable
+attached. Use the same long press to switch back. A fresh installation starts
+in USB mode. The header shows a green USB or Bluetooth icon while connected
+and a gray icon with a slash while offline. A continuous touch over ten seconds
+is canceled as a stuck touch.
+
+Use this configuration for lock following with touch wake and automatic unlock
+probing.
+
+```yaml
+transport: auto
+lock_action: deep_sleep
+unlock_poll_seconds: 5
+```
+
+Deep sleep disconnects BLE. After touch or timer wake, the display advertises
+again and the host reconnects and synchronizes the current state. A timer wake
+allows up to 12 seconds for a new lock-state confirmation over BLE and keeps
+the backlight off until the host reports an unlock or the user touches the
+display. Set `unlock_poll_seconds: 0` for touch-only wake.
 
 ### Sleep when agents are idle
 
@@ -137,9 +182,8 @@ target, including manual zero. USB communication continues in this mode.
 
 With `deep_sleep`, update host and firmware together. The main CPU and USB
 controller sleep, while the ULP RISC-V coprocessor samples TOUCH5 every 20 ms
-with the touch peripheral's RTC domain powered. Three samples below the saved
-baseline by at least 35 counts qualify a press, matching the existing board's
-decreasing-value detection. The detector first establishes a baseline from
+with the touch peripheral's RTC domain powered. Three samples at least 35 counts
+above the baseline qualify a press. The detector first establishes a baseline from
 three stable samples in the sleep power state, so a power-induced idle shift
 does not leave it waiting for a release indefinitely. A continuing stable
 contact during sleep entry does not immediately wake it. This is deep sleep
@@ -245,8 +289,8 @@ behavior and attribution.
 
 ## Defaults, overrides, and validation
 
-An empty mapping is a valid minimal configuration: it enables default serial
-discovery and disables automatic weather retrieval.
+An empty mapping uses the platform's default transport and leaves automatic
+weather retrieval disabled.
 
 ```yaml
 {}

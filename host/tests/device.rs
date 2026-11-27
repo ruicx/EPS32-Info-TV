@@ -46,6 +46,7 @@ fn online(stored: &StoredState) -> DeviceSession {
             weather_details: true,
             power_control: false,
             unlock_polling: false,
+            transport_control: false,
         }),
     );
     device.feedback(reply, stored, 1).expect("hello");
@@ -194,6 +195,7 @@ fn locked_reconnect_completes_handshake_at_zero_brightness() {
             weather_details: true,
             power_control: false,
             unlock_polling: false,
+            transport_control: false,
         }),
     );
     device.feedback(reply, &stored, 11).expect("hello");
@@ -242,6 +244,7 @@ fn configure_power(
             weather_details: true,
             power_control: true,
             unlock_polling: polling,
+            transport_control: false,
         }),
     );
     device.feedback(hello, stored, now + 1).expect("hello");
@@ -385,6 +388,7 @@ fn deep_sleep_rejects_firmware_without_power_control() {
             weather_details: true,
             power_control: false,
             unlock_polling: false,
+            transport_control: false,
         }),
     );
     assert!(device.feedback(hello, &stored, 1).is_err());
@@ -567,6 +571,7 @@ fn polling_requires_its_own_firmware_capability() {
             weather_details: true,
             power_control: true,
             unlock_polling: false,
+            transport_control: false,
         }),
     );
     assert!(device.feedback(hello, &stored, 1).is_err());

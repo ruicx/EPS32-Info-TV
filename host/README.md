@@ -18,9 +18,10 @@ Set-Location C:\info-tv
 .\info-tv.exe serve
 ```
 
-The service selects a single matching USB device and retries while disconnected.
-For several matching devices, set `serial_port` in `info-tv.yaml` or pass
-`serve --serial-port COM6`. Run one host instance per HTTP port and display.
+By default the service tries a matching USB device first, then a paired
+Bluetooth display if USB is unavailable. For several matching USB devices,
+set `serial_port` in `info-tv.yaml` or pass `serve --serial-port COM6` to use USB
+for that run. Run one host instance per HTTP port and display.
 
 From a second PowerShell window:
 

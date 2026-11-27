@@ -27,7 +27,7 @@ class TouchKey {
   /**
    * @brief Process current touch state and return detected button events.
    * @param nowMs Current monotonic millisecond timestamp.
-   * @return Detected ButtonEvent (kNone, kSingleClick, or kDoubleClick).
+   * @return Detected click or long-press event.
    */
   ButtonEvent tick(uint64_t nowMs);
 
@@ -65,12 +65,16 @@ class TouchKey {
   uint32_t baseline() const { return baseline_; }
   /** @brief Return current configured active threshold. */
   uint32_t threshold() const { return thresh_; }
+#if defined(INFO_TV_TOUCH_TRACE)
+  /** Format the latest touch inputs and decisions from the UI task. */
+  void formatTrace(char* buffer, std::size_t capacity) const;
+#endif
 
  private:
-  /** Track idle drift and confirm upward baseline changes before applying them. */
+  /** Track idle drift and confirm downward baseline changes before applying them. */
   void trackBaseline(uint32_t filtered, uint64_t nowMs);
-  /** Confirm a threshold crossing for 15 ms before changing the pressed state. */
-  void confirmTouchEdge(int32_t drop, uint64_t nowMs);
+  /** Confirm touch edges, allowing a sustained rebound to release a shifted contact. */
+  void confirmTouchEdge(uint32_t filtered, int32_t rise, uint64_t nowMs);
   /** Consume the waking contact until a stable 100 ms release has been observed. */
   bool filterWakeTouch(bool released, uint64_t nowMs);
   std::atomic<bool> isrTouched_{false};
@@ -78,11 +82,13 @@ class TouchKey {
   bool swTouched_ = false;
   bool pendingTouched_ = false;
   uint64_t pendingSinceMs_ = 0;
+  int32_t peakTouchRise_ = 0;
+  uint64_t releaseReboundSinceMs_ = 0;
   std::array<uint32_t, 3> samples_{};
   std::size_t sampleCount_ = 0;
   std::size_t sampleIndex_ = 0;
-  bool baselineRising_ = false;
-  uint64_t baselineRiseSinceMs_ = 0;
+  bool baselineFalling_ = false;
+  uint64_t baselineFallSinceMs_ = 0;
   uint64_t touchStartMs_ = 0;
   uint64_t lastAdaptMs_ = 0;
   ButtonDetector detector_{};
@@ -92,6 +98,9 @@ class TouchKey {
   uint32_t thresh_ = 35;
   bool consumeWakeTouch_ = false;
   uint64_t wakeReleaseSinceMs_ = 0;
+#if defined(INFO_TV_TOUCH_TRACE)
+  uint32_t lastMedian_ = 0;
+#endif
 #if defined(ESP_PLATFORM)
   void* sensHandle_ = nullptr;
   void* chanHandle_ = nullptr;

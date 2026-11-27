@@ -1,6 +1,9 @@
 #include "input/button_detector.h"
 
 namespace info_tv {
+namespace {
+constexpr uint64_t kLongPressMs = 2000;
+}
 
 ButtonEvent ButtonDetector::update(bool isPressed, uint64_t nowMs) {
   switch (state_) {
@@ -19,6 +22,7 @@ ButtonEvent ButtonDetector::update(bool isPressed, uint64_t nowMs) {
           state_ = State::kReleased1;
         } else {
           state_ = State::kIdle;
+          if (duration >= kLongPressMs) return ButtonEvent::kLongPress;
         }
       } else if (nowMs - pressStartMs_ > maxClickMs_) {
         state_ = State::kHeld;
@@ -61,6 +65,7 @@ ButtonEvent ButtonDetector::update(bool isPressed, uint64_t nowMs) {
     case State::kHeld:
       if (!isPressed) {
         state_ = State::kIdle;
+        if (nowMs - pressStartMs_ >= kLongPressMs) return ButtonEvent::kLongPress;
       }
       return ButtonEvent::kNone;
   }

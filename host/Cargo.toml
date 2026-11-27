@@ -39,6 +39,7 @@ unicode-general-category = "1"
 
 [target.'cfg(windows)'.dependencies]
 win32job = { version = "2.1", optional = true }
+windows = { version = "0.62.2", features = ["Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration", "Storage_Streams"] }
 
 [build-dependencies]
 prost-build = "0.14"

@@ -10,7 +10,7 @@
 #include "board/sleep_driver.h"
 #include "board/touch_key.h"
 #include "communication/device_session.h"
-#include "communication/usb_transport.h"
+#include "communication/device_transport.h"
 #include "power/power_policy.h"
 #include "ui/display_state.h"
 #include "ui/presentation_controller.h"
@@ -30,7 +30,7 @@ class Application {
   static void uiTask(void* context);
   /** Keep UI timing independent of feedback congestion and request recovery. */
   void queueFeedback(const Feedback& feedback);
-  UsbTransport usb_;
+  DeviceTransport transport_;
   DisplayDriver display_;
   TouchKey touchKey_;
   SleepDriver sleep_;
@@ -41,7 +41,9 @@ class Application {
   DisplayCommand uiCommand_{};
   QueueHandle_t commands_ = nullptr;
   QueueHandle_t feedback_ = nullptr;
+  bool bluetoothMode_ = false;
   std::atomic<bool> feedbackOverflow_{false};
+  std::atomic<bool> toggleTransport_{false};
   std::atomic<bool> sleepRequested_{false};
   std::atomic<bool> sleepReady_{false};
 };

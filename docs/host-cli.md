@@ -198,6 +198,27 @@ Weather conditions are `unknown`, `clear`, `cloudy`, `rain`, `snow`, `storm`, an
 Manual replacement or clearing does not disable the automatic updater; its next
 successful retrieval can publish weather again. Weather and alerts are independent.
 Brightness accepts an integer from 0 to 100; zero turns off the backlight.
+
+### Switch the display transport
+
+```powershell
+info-tv transport set usb
+info-tv transport set bluetooth
+```
+
+Run the command while the display is online with firmware that supports remote
+mode switching. The command returns `applied: true` after the display confirms
+the saved mode. The display then restarts if its mode changed. With the host
+configured for `transport: auto`, it can reconnect over the new link. Pair the
+display in Windows before using BLE for data transfer.
+
+Selecting USB without a USB data connection leaves the display offline until
+a cable is available. The top touch key can also switch modes. If the host loses
+the connection before confirmation, the display may already have saved the
+requested mode.
+
+### Follow Windows lock and unlock
+
 To follow Windows lock/unlock automatically, set `lock_action: screen_off` in
 the [host YAML](host-configuration.md#follow-windows-session-locking) and restart.
 While locked, brightness commands update the saved target for unlock; the

@@ -2,14 +2,23 @@
 
 #include <cassert>
 #include <cstring>
+#if defined(INFO_TV_TOUCH_TRACE)
+#include <cinttypes>
+#include <cstdio>
+#endif
 
 #include "esp_check.h"
+#include "esp_system.h"
 #include "esp_timer.h"
+#if defined(INFO_TV_TOUCH_TRACE)
+#include "driver/usb_serial_jtag.h"
+#endif
 
 namespace info_tv {
 void Application::start() {
   sleep_.initialize();
-  power_ = PowerPolicy(sleep_.wakeReason(), esp_timer_get_time() / 1000);
+  bluetoothMode_ = DeviceTransport::loadBluetoothMode();
+  power_ = PowerPolicy(sleep_.wakeReason(), esp_timer_get_time() / 1000, bluetoothMode_);
   if (sleep_.sleepWake()) touchKey_.restoreAfterWake(sleep_.baseline(), sleep_.touchWake());
   commands_ = xQueueCreate(4, sizeof(DisplayCommand));
   feedback_ = xQueueCreate(16, sizeof(Feedback));
@@ -21,16 +30,20 @@ void Application::start() {
 
 void Application::communicationTask(void* context) {
   auto& app = *static_cast<Application*>(context);
-  app.usb_.initialize();
+  app.transport_.initialize(app.bluetoothMode_);
   // The session has large static buffers; allocate it once outside the task stack.
-  auto* session = new DeviceSession(app.usb_, app.commands_, app.feedback_);
+  auto* session = new DeviceSession(app.transport_, app.commands_, app.feedback_);
   assert(session);
   for (;;) {
+    if (app.toggleTransport_.exchange(false) &&
+        DeviceTransport::saveBluetoothMode(!app.bluetoothMode_)) {
+      esp_restart();
+    }
     if (app.feedbackOverflow_.exchange(false)) session->invalidate();
     session->poll(esp_timer_get_time() / 1000);
     if (app.sleepRequested_.load()) {
       session->poll(esp_timer_get_time() / 1000);
-      app.usb_.flush();
+      app.transport_.flush();
       app.sleepReady_.store(true);
       // The UI drains any final commands before committing to sleep or resuming I/O.
       while (app.sleepRequested_.load()) vTaskDelay(pdMS_TO_TICKS(5));
@@ -46,7 +59,7 @@ void Application::queueFeedback(const Feedback& feedback) {
 void Application::uiTask(void* context) {
   auto& app = *static_cast<Application*>(context);
   app.display_.initialize(app.sleep_.sleepWake() ? 0 : 100);
-  app.view_.initialize();
+  app.view_.initialize(app.bluetoothMode_);
   app.touchKey_.initialize();
   uint32_t rendered = 0;
   uint32_t frameId = 0;
@@ -55,6 +68,17 @@ void Application::uiTask(void* context) {
   bool brightnessReceived = false;
   bool previewVisible = false;
   uint32_t desiredBrightness = app.sleep_.brightness();
+#if defined(INFO_TV_TOUCH_TRACE)
+  usb_serial_jtag_driver_config_t traceUsbConfig{};
+  traceUsbConfig.rx_buffer_size = 1024;
+  traceUsbConfig.tx_buffer_size = 4096;
+  const bool traceEnabled = app.bluetoothMode_ &&
+                            usb_serial_jtag_driver_install(&traceUsbConfig) == ESP_OK;
+  uint64_t nextTraceMs = 0;
+  bool lastTraceTouch = false;
+  uint32_t badgeFrame = 0;
+  const char* badge = "hidden";
+#endif
   for (;;) {
     const uint64_t nowMs = esp_timer_get_time() / 1000;
     Feedback feedback{};
@@ -66,6 +90,7 @@ void Application::uiTask(void* context) {
     if (buttonEvent == ButtonEvent::kDoubleClick) {
       app.presentation_.dismissActiveNotification(nowMs);
     }
+    if (buttonEvent == ButtonEvent::kLongPress) app.toggleTransport_.store(true);
     static uint64_t clickShowUntilMs = 0;
     static uint32_t activeClick = 0;
     if (buttonEvent == ButtonEvent::kDoubleClick) {
@@ -123,9 +148,11 @@ void Application::uiTask(void* context) {
         previewVisible = true;
         if (!app.display_.backlightEnabled()) app.power_.skipDarkPreview();
       }
-      if (app.power_.shouldSleep(nowMs) && uxQueueMessagesWaiting(app.commands_) == 0) {
+      if (!app.toggleTransport_.load() && app.power_.shouldSleep(nowMs) &&
+          uxQueueMessagesWaiting(app.commands_) == 0) {
         if (app.sleepReady_.load() && app.sleepRequested_.load()) {
           ESP_ERROR_CHECK(app.display_.prepareSleep() ? ESP_OK : ESP_FAIL);
+          app.transport_.prepareSleep();
           ESP_ERROR_CHECK(app.sleep_.enter(app.touchKey_.baseline(), desiredBrightness) ? ESP_OK : ESP_FAIL);
         }
         if (!app.sleepReady_.load()) app.sleepRequested_.store(true);
@@ -143,8 +170,33 @@ void Application::uiTask(void* context) {
         // DMA identities advance for animation, while Presented tracks content.
         app.display_.present(++frameId, contentChanged);
         rendered = model.generation;
+#if defined(INFO_TV_TOUCH_TRACE)
+        if (touchIndicatorChanged) {
+          badgeFrame = frameId;
+          badge = activeClick == 2 ? "2X" : activeClick == 1 ? "1X" :
+                  app.touchKey_.isTouched() ? "KEY" : "hidden";
+        }
+#endif
       }
     }
+#if defined(INFO_TV_TOUCH_TRACE)
+    const bool touched = app.touchKey_.isTouched();
+    if (traceEnabled && (nowMs >= nextTraceMs || touched != lastTraceTouch ||
+                         buttonEvent != ButtonEvent::kNone)) {
+      nextTraceMs = nowMs + 25;
+      lastTraceTouch = touched;
+      char sensor[192];
+      app.touchKey_.formatTrace(sensor, sizeof(sensor));
+      char line[320];
+      const int length = std::snprintf(line, sizeof(line),
+          "touch t=%" PRIu64 " %s event=%u badge=%s badge_frame=%" PRIu32 " complete=%" PRIu32 "\n",
+          nowMs, sensor, static_cast<unsigned>(buttonEvent), badge, badgeFrame,
+          app.display_.completedGeneration());
+      if (length > 0 && static_cast<std::size_t>(length) < sizeof(line)) {
+        usb_serial_jtag_write_bytes(line, length, 0);
+      }
+    }
+#endif
     lv_timer_handler();
     vTaskDelay(pdMS_TO_TICKS(5));
   }

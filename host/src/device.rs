@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::{Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    config::LockAction,
+    config::{LockAction, Transport},
     protocol::{
         self,
         pb::{self, envelope::Body},
@@ -17,6 +17,23 @@ use crate::{
     tasks::TaskRecord,
     views,
 };
+
+/// A mode the display can save and boot into.
+#[derive(Clone, Copy, Debug, clap::ValueEnum, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceMode {
+    Usb,
+    Bluetooth,
+}
+
+impl DeviceMode {
+    pub(crate) fn protocol_value(self) -> i32 {
+        match self {
+            Self::Usb => pb::TransportMode::Usb as i32,
+            Self::Bluetooth => pb::TransportMode::Bluetooth as i32,
+        }
+    }
+}
 
 /// Reception, display, and hardware feedback for one operation.
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +72,7 @@ pub struct DeviceSession {
     pub generation: u64,
     pub last_error: Option<String>,
     pub applied_brightness: Option<u32>,
+    pub(crate) transport_control: bool,
     dirty: VecDeque<pb::Card>,
     snapshot_dirty: bool,
     notifications: VecDeque<(pb::Notification, i64)>,
@@ -78,6 +96,8 @@ pub struct DeviceSession {
     alert_dirty: bool,
     alert_notify: bool,
     pending: Option<Pending>,
+    heartbeat_timeout_ms: i64,
+    acknowledgment_timeout_ms: i64,
     last_received_ms: i64,
     last_ping_ms: i64,
     handshake_deadline_ms: i64,
@@ -92,6 +112,7 @@ impl Default for DeviceSession {
             generation: 0,
             last_error: None,
             applied_brightness: None,
+            transport_control: false,
             dirty: VecDeque::new(),
             snapshot_dirty: false,
             notifications: VecDeque::new(),
@@ -115,6 +136,8 @@ impl Default for DeviceSession {
             alert_dirty: true,
             alert_notify: false,
             pending: None,
+            heartbeat_timeout_ms: 3000,
+            acknowledgment_timeout_ms: 1000,
             last_received_ms: 0,
             last_ping_ms: 0,
             handshake_deadline_ms: 0,
@@ -124,6 +147,14 @@ impl Default for DeviceSession {
 }
 
 impl DeviceSession {
+    /// Allow time for several acknowledged GATT writes in a single snapshot.
+    pub(crate) fn set_transport(&mut self, transport: Transport) {
+        (self.heartbeat_timeout_ms, self.acknowledgment_timeout_ms) = match transport {
+            Transport::Bluetooth => (12000, 9000),
+            Transport::Usb | Transport::Auto => (3000, 1000),
+        };
+    }
+
     /// Whether snapshot reception and brightness application are complete.
     pub fn online(&self) -> bool {
         self.state == "online"
@@ -280,6 +311,7 @@ impl DeviceSession {
         }
         self.notifications.clear();
         self.applied_brightness = None;
+        self.transport_control = false;
         self.brightness_dirty = true;
         self.brightness_delivery = None;
         self.power_delivery = None;
@@ -323,6 +355,7 @@ impl DeviceSession {
                     "Device firmware lacks automatic unlock polling"
                 );
                 self.polling_supported = hello.unlock_polling;
+                self.transport_control = hello.transport_control;
                 self.power_dirty = hello.power_control;
                 self.state = "synchronizing";
                 self.snapshot_dirty = true;
@@ -470,7 +503,7 @@ impl DeviceSession {
             return Ok(Vec::new());
         }
         anyhow::ensure!(
-            now_ms - self.last_received_ms < 3000,
+            now_ms - self.last_received_ms < self.heartbeat_timeout_ms,
             "Device heartbeat timeout"
         );
         let mut output = Vec::new();
@@ -619,7 +652,7 @@ impl DeviceSession {
         let Some(pending) = &mut self.pending else {
             return Ok(None);
         };
-        if now_ms - pending.sent_at_ms < 1000 {
+        if now_ms - pending.sent_at_ms < self.acknowledgment_timeout_ms {
             return Ok(None);
         }
         if let Some(expiry) = pending.expires_at_ms {
@@ -680,12 +713,12 @@ impl DeviceSession {
             "offline" => None,
             "handshaking" => Some(self.handshake_deadline_ms),
             _ => Some(
-                (self.last_received_ms + 3000)
+                (self.last_received_ms + self.heartbeat_timeout_ms)
                     .min(self.last_ping_ms + 1000)
                     .min(
                         self.pending
                             .as_ref()
-                            .map_or(i64::MAX, |p| p.sent_at_ms + 1000),
+                            .map_or(i64::MAX, |p| p.sent_at_ms + self.acknowledgment_timeout_ms),
                     ),
             ),
         }

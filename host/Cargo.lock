@@ -835,6 +835,7 @@ dependencies = [
  "unicode-general-category",
  "uuid",
  "win32job",
+ "windows 0.62.2",
 ]
 
 [[package]]

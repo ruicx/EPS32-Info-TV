@@ -166,4 +166,13 @@ int main(int argc, char** argv) {
   CHECK(roundtrip.body.acknowledgment.stage == info_tv_v1_AckStage_ACK_STAGE_APPLIED);
   CHECK(roundtrip.body.acknowledgment.has_brightness_percent);
   CHECK(roundtrip.body.acknowledgment.brightness_percent == 0);
+
+  auto mode = makeCommand("transport");
+  mode.envelope.which_body = info_tv_v1_Envelope_transport_settings_tag;
+  CHECK(info_tv::validateCommand(mode.envelope));
+  mode.envelope.body.transport_settings.mode = info_tv_v1_TransportMode_TRANSPORT_MODE_BLUETOOTH;
+  CHECK(!info_tv::validateCommand(mode.envelope));
+  const auto modeSize = info_tv::encodeEnvelope(mode.envelope, encoded.data(), encoded.size());
+  CHECK(info_tv::decodeEnvelope(encoded.data(), modeSize, roundtrip));
+  CHECK(roundtrip.body.transport_settings.mode == info_tv_v1_TransportMode_TRANSPORT_MODE_BLUETOOTH);
 }

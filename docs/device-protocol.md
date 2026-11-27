@@ -40,6 +40,7 @@ and a boot-local sequence. Feedback explicitly refers to the original command.
 | Notification | Host to device | Independently admit a temporary presentation |
 | DeviceSettings | Host to device | Apply an absolute device brightness setting |
 | PowerSettings | Host to device | Configure the Windows lock action independently of brightness |
+| TransportSettings | Host to device | Save the selected USB or BLE mode and restart if it changed |
 | Weather | Host to device | Replace or clear independently retained weather |
 | WeatherAlert | Host to device | Replace or clear one independent hazard alert, optionally notifying |
 | Acknowledgment | Device to host | UI Accepted, first-refresh Presented, or settings Applied |
@@ -55,12 +56,12 @@ code (1), test (2), build (3), review (4), or deploy (5). Unknown values are rej
 The producer API accepts the corresponding lowercase strings. Icon selection is
 independent of execution state and participates in same-revision content equality.
 
-Text/list/metric/media views, dedicated card-removal commands, assets, Wi-Fi, and BLE remain future
+Text/list/metric/media views, dedicated card-removal commands, assets, and Wi-Fi remain future
 extensions. Existing field numbers must remain stable; removed fields must be
 reserved. Unknown operations, unsupported versions, invalid enums, and out-of-range
 values are not admitted as valid display content.
 
-## 3. USB Framing and Bounds
+## 3. Transport Framing and Bounds
 
 ```text
 0x00 | COBS(Protobuf payload || CRC32-IEEE little-endian) | 0x00
@@ -81,6 +82,14 @@ Shared compatibility input is under `protocol/test_vectors/`.
 The generated worst-case envelope size is 4093 bytes, within the existing
 4096-byte frame payload limit; the maximum eight-card snapshot is round-trip tested.
 
+The Windows BLE transport uses service UUID
+`4f3f18a0-32ce-4d74-976e-53c67ae37518`. The host writes with response to
+`4f3f18a1-32ce-4d74-976e-53c67ae37518` and subscribes to notifications from
+`4f3f18a2-32ce-4d74-976e-53c67ae37518`. A bonded, encrypted connection is
+required. Both directions carry the same byte stream as USB in chunks of at most
+the negotiated ATT MTU minus three bytes, capped at 244 bytes. The firmware
+accepts protocol traffic on the transport selected by the display's touch key.
+
 ## 4. Sessions, Revisions, and Recovery
 
 Host startup creates a new service-session identity; reconnect retains it.
@@ -94,6 +103,9 @@ paired update explicit while keeping field numbers and protocol version stable.
 The icon revision also requires `Hello.task_icons = true`; a missing/false value
 identifies firmware that needs updating before this host synchronizes content.
 Brightness control additionally requires `Hello.brightness_control = true`.
+Remote switching requires `Hello.transport_control = true`. Over an established
+session, envelope tag 22 selects USB or Bluetooth. The device replies with
+`Applied` and the saved `transport_mode` before it restarts on a change.
 Deep-sleep policy additionally requires `Hello.power_control = true`. Hosts
 retain backlight-only compatibility with firmware without that capability.
 Capable firmware also receives PowerSettings during synchronization, including

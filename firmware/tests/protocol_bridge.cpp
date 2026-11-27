@@ -90,9 +90,20 @@ int main() {
       response.body.hello.weather_details = true;
       response.body.hello.power_control = true;
       response.body.hello.unlock_polling = true;
+      response.body.hello.transport_control = true;
       send(response, sequence);
     } else if (command.envelope.which_body == info_tv_v1_Envelope_ping_tag) {
       response.which_body = info_tv_v1_Envelope_pong_tag;
+      send(response, sequence);
+    } else if (command.envelope.which_body == info_tv_v1_Envelope_transport_settings_tag &&
+               !info_tv::validateCommand(command.envelope)) {
+      // Simulate saving the mode; the desktop bridge stays running.
+      response.which_body = info_tv_v1_Envelope_acknowledgment_tag;
+      auto& ack = response.body.acknowledgment;
+      std::strcpy(ack.in_reply_to, command.envelope.message_id);
+      ack.stage = info_tv_v1_AckStage_ACK_STAGE_APPLIED;
+      ack.has_transport_mode = true;
+      ack.transport_mode = command.envelope.body.transport_settings.mode;
       send(response, sequence);
     } else {
       info_tv::Feedback feedback{};

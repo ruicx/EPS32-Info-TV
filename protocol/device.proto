@@ -19,6 +19,7 @@ message Envelope {
     Weather weather = 19;
     WeatherAlert weather_alert = 20;
     PowerSettings power_settings = 21;
+    TransportSettings transport_settings = 22;
   }
 }
 
@@ -34,6 +35,7 @@ message Hello {
   bool weather_details = 6;
   bool power_control = 7;
   bool unlock_polling = 8;
+  bool transport_control = 9;
 }
 message Ping {}
 message Pong {}
@@ -54,6 +56,15 @@ message PowerSettings {
   bool session_locked = 2;
   // Zero disables timer wake. Otherwise sleep this many seconds between silent probes.
   uint32 unlock_poll_seconds = 3;
+}
+
+enum TransportMode {
+  TRANSPORT_MODE_UNSPECIFIED = 0;
+  TRANSPORT_MODE_USB = 1;
+  TRANSPORT_MODE_BLUETOOTH = 2;
+}
+message TransportSettings {
+  TransportMode mode = 1;
 }
 
 enum Tone {
@@ -167,6 +178,7 @@ message Acknowledgment {
   optional LockAction lock_action = 6;
   optional bool session_locked = 7;
   optional uint32 unlock_poll_seconds = 8;
+  optional TransportMode transport_mode = 9;
 }
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;

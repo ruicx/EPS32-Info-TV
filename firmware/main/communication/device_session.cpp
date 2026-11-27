@@ -4,12 +4,13 @@
 #include <cstring>
 
 #include "esp_random.h"
+#include "esp_system.h"
 
 #include "protocol/codec.h"
 #include "config.h"
 
 namespace info_tv {
-DeviceSession::DeviceSession(UsbTransport& transport, QueueHandle_t commands, QueueHandle_t feedback)
+DeviceSession::DeviceSession(DeviceTransport& transport, QueueHandle_t commands, QueueHandle_t feedback)
     : transport_(transport), commands_(commands), feedback_(feedback) {
   offlineCommand_.linkLost = true;
   bootId_ = (static_cast<uint64_t>(esp_random()) << 32) | esp_random();
@@ -68,6 +69,32 @@ void DeviceSession::sendFeedback(const Feedback& feedback) {
   send();
 }
 
+void DeviceSession::switchTransport(const Envelope& command) {
+#ifdef CONFIG_BT_NIMBLE_ENABLED
+  const auto mode = command.body.transport_settings.mode;
+  const bool bluetooth = mode == info_tv_v1_TransportMode_TRANSPORT_MODE_BLUETOOTH;
+  const bool changed = bluetooth != transport_.usingBluetooth();
+  if (!DeviceTransport::saveBluetoothMode(bluetooth)) {
+    reject(command, info_tv_v1_ErrorCode_ERROR_CODE_HARDWARE, "Cannot save transport mode");
+    return;
+  }
+  prepareReply(command.session_id);
+  reply_.which_body = info_tv_v1_Envelope_acknowledgment_tag;
+  auto& ack = reply_.body.acknowledgment;
+  std::strcpy(ack.in_reply_to, command.message_id);
+  ack.stage = info_tv_v1_AckStage_ACK_STAGE_APPLIED;
+  ack.has_transport_mode = true;
+  ack.transport_mode = mode;
+  send();
+  if (changed) {
+    transport_.flush();
+    esp_restart();
+  }
+#else
+  reject(command, info_tv_v1_ErrorCode_ERROR_CODE_UNSUPPORTED, "Transport switching requires BLE firmware");
+#endif
+}
+
 void DeviceSession::dispatch(uint64_t nowMs) {
   // decodeEnvelope resets its payload; avoid a full-size command temporary here.
   command_.linkLost = false;
@@ -92,6 +119,9 @@ void DeviceSession::dispatch(uint64_t nowMs) {
     reply_.body.hello.weather_details = true;
     reply_.body.hello.power_control = true;
     reply_.body.hello.unlock_polling = true;
+#ifdef CONFIG_BT_NIMBLE_ENABLED
+    reply_.body.hello.transport_control = true;
+#endif
     send();
     return;
   }
@@ -113,6 +143,11 @@ void DeviceSession::dispatch(uint64_t nowMs) {
     reject(envelope, info_tv_v1_ErrorCode_ERROR_CODE_INVALID, "Snapshot required before updates");
     return;
   }
+  if (envelope.which_body == info_tv_v1_Envelope_transport_settings_tag) {
+    lastReceivedMs_ = nowMs;
+    switchTransport(envelope);
+    return;
+  }
   if (needsOffline_) {
     if (xQueueSend(commands_, &offlineCommand_, 0) != pdTRUE) {
       reject(envelope, info_tv_v1_ErrorCode_ERROR_CODE_BUSY, "UI command queue full");
@@ -131,12 +166,15 @@ void DeviceSession::dispatch(uint64_t nowMs) {
 }
 
 void DeviceSession::poll(uint64_t nowMs) {
+  if (transport_.connectionChanged()) invalidate();
   Feedback feedback{};
   while (xQueueReceive(feedback_, &feedback, 0) == pdTRUE) sendFeedback(feedback);
   const size_t count = transport_.read(input_.data(), input_.size());
   for (size_t index = 0; index < count; ++index)
     if (decoder_.feed(input_[index])) dispatch(nowMs);
-  if (active_ && nowMs - lastReceivedMs_ >= policy::kHeartbeatTimeoutMs) {
+  const uint32_t heartbeatTimeoutMs = transport_.usingBluetooth() ?
+      policy::kBluetoothHeartbeatTimeoutMs : policy::kHeartbeatTimeoutMs;
+  if (active_ && nowMs - lastReceivedMs_ >= heartbeatTimeoutMs) {
     active_ = false;
     needsOffline_ = true;
   }
