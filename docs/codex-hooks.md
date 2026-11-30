@@ -159,10 +159,14 @@ accepted a request but its response was lost, retrying sends the exact same
 body and UUID. Concurrent senders may send that same UUID; host deduplication
 handles it.
 
+HTTP `409 Conflict` and `410 Gone` are permanent rejections for an immutable
+event. The adapter moves the full payload and status into the ledger's
+`rejected_outbox` table and continues with later events.
+
 The default service URL is `http://127.0.0.1:8765`. HTTP clients bypass
 environment proxies. Each callback attempts queued delivery for a one-second
-window with a default 0.5-second HTTP phase timeout. Connection errors, host
-rejections, and malformed responses leave data queued and print a diagnostic
+window with a default 0.5-second HTTP phase timeout. Connection errors, other
+host rejections, and malformed responses leave data queued and print a diagnostic
 to stderr. Runtime errors return neutral JSON with a successful exit code,
 so display forwarding does not reject a prompt, deny a tool, or continue a turn.
 Storage failure is also reported, but cannot provide durable capture.

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use info_tv::{process as producer, tasks::TaskEvent};
+use info_tv::{hooks, process as producer, tasks::TaskEvent};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -425,6 +425,77 @@ fn forced_termination_recovers_acknowledged_state_and_hook_ledger() {
         .json()
         .expect("JSON");
     assert_eq!(tasks.as_array().expect("array").len(), 2);
+}
+
+#[test]
+fn codex_flush_archives_ordinal_conflict_and_delivers_the_next_turn() {
+    let directory = TempDir::new().expect("temp");
+    let port = free_port();
+    let url = format!("http://127.0.0.1:{port}");
+    std::fs::write(
+        directory.path().join("info-tv.yaml"),
+        format!("serial_port: absent-test-port\nhttp_port: {port}\n"),
+    )
+    .expect("config");
+    let mut host = start(directory.path(), &directory.path().join("host-state"));
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+    wait_online(&client, &url, &mut host);
+
+    let path = directory.path().join("codex.sqlite3");
+    let capture = |turn| {
+        hooks::capture(
+            &path,
+            "codex",
+            None,
+            json!({"hook_event_name":"UserPromptSubmit","session_id":"session",
+                "turn_id":turn,"prompt":"Build"}),
+        )
+        .expect("capture")
+        .expect("queued event")
+    };
+    let conflict = capture("conflict");
+    let next = capture("next");
+    let mut original = conflict.clone();
+    original.event_id = Uuid::new_v4().simple().to_string();
+    original.task_id = "previous-ledger-turn".into();
+    assert_eq!(
+        client
+            .post(format!("{url}/v1/task-events"))
+            .json(&original)
+            .send()
+            .expect("seed ordinal")
+            .status(),
+        202
+    );
+
+    hooks::flush(&path, "codex", &url, 0.5).expect("flush");
+    let ledger = rusqlite::Connection::open(&path).expect("ledger");
+    let (stored, status): (String, u16) = ledger
+        .query_row(
+            "SELECT payload,status FROM rejected_outbox WHERE event_id=?1",
+            [&conflict.event_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("archived rejection");
+    assert_eq!(status, 409);
+    assert_eq!(
+        serde_json::from_str::<TaskEvent>(&stored).expect("archived event"),
+        conflict
+    );
+    let pending: i64 = ledger
+        .query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0))
+        .expect("pending count");
+    assert_eq!(pending, 0);
+    let tasks: Value = client
+        .get(format!("{url}/v1/tasks"))
+        .send()
+        .expect("tasks")
+        .json()
+        .expect("JSON");
+    assert_eq!(tasks[0]["task_id"], next.task_id);
 }
 
 #[test]

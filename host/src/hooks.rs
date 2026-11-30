@@ -756,7 +756,7 @@ pub fn flush(path: &Path, source: &str, url: &str, timeout: f64) -> Result<()> {
         timeout.is_finite() && timeout > 0.0 && Duration::try_from_secs_f64(timeout).is_ok(),
         "--timeout must be finite and positive"
     );
-    let connection = open(path, source)?;
+    let mut connection = open(path, source)?;
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -778,8 +778,29 @@ pub fn flush(path: &Path, source: &str, url: &str, timeout: f64) -> Result<()> {
             .post(format!("{}/v1/task-events", url.trim_end_matches('/')))
             .header("Content-Type", "application/json")
             .body(payload)
-            .send()?
-            .error_for_status()?;
+            .send()?;
+        let status = response.status();
+        if matches!(status.as_u16(), 409 | 410) {
+            // Ordering conflicts and retired events cannot be resolved by replaying
+            // the same payload. Retain it for diagnosis without blocking the queue.
+            let transaction = connection.transaction()?;
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS rejected_outbox (
+                event_id TEXT PRIMARY KEY,payload TEXT NOT NULL,status INTEGER NOT NULL);",
+            )?;
+            let archived = transaction.execute(
+                "INSERT OR IGNORE INTO rejected_outbox(event_id,payload,status)
+                 SELECT event_id,payload,?1 FROM outbox WHERE event_id=?2",
+                params![status.as_u16(), event_id],
+            )?;
+            transaction.execute("DELETE FROM outbox WHERE event_id=?1", [&event_id])?;
+            transaction.commit()?;
+            if archived != 0 {
+                eprintln!("info-tv hook: Archived event {event_id} after HTTP {status}");
+            }
+            continue;
+        }
+        let response = response.error_for_status()?;
         anyhow::ensure!(
             response.status().as_u16() == 202,
             "Host did not acknowledge task admission"
