@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "input/button_detector.h"
 #include "protocol/model.h"
 #include "ui/display_state.h"
 
@@ -17,6 +18,8 @@ class PresentationController {
   const RenderModel& tick(uint64_t nowMs);
   /** Dismiss the currently active notification, restoring overview immediately. */
   bool dismissActiveNotification(uint64_t nowMs);
+  /** Handle a local gesture; return true only when a visible switch prompt is confirmed. */
+  bool handleButton(ButtonEvent event, uint64_t nowMs, bool screenOn);
   /** Report actual first-frame completion for a still-current render generation. */
   bool onFramePresented(uint32_t generation, uint64_t nowMs, Feedback& feedback);
 
@@ -31,6 +34,8 @@ class PresentationController {
   RenderModel render_{};
   NotificationSlot active_{};
   bool hasActive_ = false;
+  uint64_t transportPromptUntilMs_ = 0;
+  bool transportPromptPresented_ = false;
   bool connected_ = false;
   uint64_t activeUntilMs_ = 0;
   uint64_t nextRotationMs_ = 0;

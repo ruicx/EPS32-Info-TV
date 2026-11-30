@@ -64,7 +64,7 @@ class TouchKey {
   /** @brief Return current software tracked baseline count. */
   uint32_t baseline() const { return baseline_; }
   /** @brief Return current configured active threshold. */
-  uint32_t threshold() const { return thresh_; }
+  uint32_t threshold() const;
 #if defined(INFO_TV_TOUCH_TRACE)
   /** Format the latest touch inputs and decisions from the UI task. */
   void formatTrace(char* buffer, std::size_t capacity) const;
@@ -80,6 +80,8 @@ class TouchKey {
   std::atomic<bool> isrTouched_{false};
   std::atomic<bool> touched_{false};
   bool swTouched_ = false;
+  bool fallingContact_ = false;
+  bool cancelledHold_ = false;
   bool pendingTouched_ = false;
   uint64_t pendingSinceMs_ = 0;
   int32_t peakTouchRise_ = 0;
@@ -95,12 +97,10 @@ class TouchKey {
   uint32_t lastSmooth_ = 0;
   uint32_t lastBenchmark_ = 0;
   uint32_t baseline_ = 0;
-  uint32_t thresh_ = 35;
+  uint32_t idleJitterQ4_ = 0;
+  uint32_t lastMedian_ = 0;
   bool consumeWakeTouch_ = false;
   uint64_t wakeReleaseSinceMs_ = 0;
-#if defined(INFO_TV_TOUCH_TRACE)
-  uint32_t lastMedian_ = 0;
-#endif
 #if defined(ESP_PLATFORM)
   void* sensHandle_ = nullptr;
   void* chanHandle_ = nullptr;

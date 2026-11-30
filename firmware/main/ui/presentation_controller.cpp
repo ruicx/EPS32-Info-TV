@@ -154,6 +154,25 @@ bool PresentationController::dismissActiveNotification(uint64_t nowMs) {
   return true;
 }
 
+bool PresentationController::handleButton(ButtonEvent event, uint64_t nowMs, bool screenOn) {
+  if (!screenOn || nowMs >= transportPromptUntilMs_) {
+    transportPromptUntilMs_ = 0;
+    transportPromptPresented_ = false;
+  }
+  if (!screenOn) return false;
+  if (event == ButtonEvent::kDoubleClick) {
+    if (!dismissActiveNotification(nowMs) && !transportPromptUntilMs_) {
+      transportPromptUntilMs_ = nowMs + 5000;
+      transportPromptPresented_ = false;
+    }
+  } else if (event == ButtonEvent::kSingleClick && transportPromptPresented_) {
+    transportPromptUntilMs_ = 0;
+    transportPromptPresented_ = false;
+    return true;
+  }
+  return false;
+}
+
 const RenderModel& PresentationController::tick(uint64_t nowMs) {
   orderCards();
   const bool alertActive = weatherAlert_.alert_id[0] && nowMs < alertExpiresAtMs_;
@@ -194,12 +213,16 @@ const RenderModel& PresentationController::tick(uint64_t nowMs) {
   }
   std::strcpy(candidate.sessionId, state_.sessionId());
   if (hasActive_) {
+    transportPromptUntilMs_ = 0;
+    transportPromptPresented_ = false;
     candidate.kind = RenderModel::Kind::kNotification;
     candidate.view = active_.notification.view;
     candidate.weatherNotification = active_.weatherAlert;
     std::strcpy(candidate.cardId, active_.notification.card_id);
     std::strcpy(candidate.messageId, active_.messageId);
     std::strcpy(candidate.sessionId, active_.sessionId);
+  } else if (nowMs < transportPromptUntilMs_) {
+    candidate.kind = RenderModel::Kind::kTransportPrompt;
   } else if (state_.cardCount()) {
     if (nowMs >= nextRotationMs_) {
       pageIndex_ = (pageIndex_ + 1) % candidate.pageCount;
@@ -248,6 +271,10 @@ const RenderModel& PresentationController::tick(uint64_t nowMs) {
 
 bool PresentationController::onFramePresented(uint32_t generation, uint64_t nowMs, Feedback& feedback) {
   if (generation != render_.generation) return false;
+  if (render_.kind == RenderModel::Kind::kTransportPrompt) {
+    transportPromptPresented_ = nowMs < transportPromptUntilMs_;
+    return false;
+  }
   feedback = Feedback{};
   std::strcpy(feedback.messageId, render_.messageId);
   std::strcpy(feedback.sessionId, render_.sessionId);

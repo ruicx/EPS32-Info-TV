@@ -361,7 +361,7 @@ void testManualDismissal() {
   CHECK(model.kind == info_tv::RenderModel::Kind::kNotification);
 
   // Dismiss via touch button
-  CHECK(controller.dismissActiveNotification(30));
+  CHECK(!controller.handleButton(info_tv::ButtonEvent::kDoubleClick, 30, true));
   model = controller.tick(31);
   CHECK(model.kind == info_tv::RenderModel::Kind::kOverview);
 
@@ -372,9 +372,48 @@ void testManualDismissal() {
   CHECK(model.kind == info_tv::RenderModel::Kind::kNotification);
   CHECK(model.weatherNotification);
 
-  CHECK(controller.dismissActiveNotification(50));
+  CHECK(!controller.handleButton(info_tv::ButtonEvent::kDoubleClick, 50, true));
   model = controller.tick(51);
   CHECK(model.kind == info_tv::RenderModel::Kind::kOverview);
+}
+
+/** Require a fresh single click after presenting the local mode switch prompt. */
+void testTransportPrompt() {
+  using Event = info_tv::ButtonEvent;
+  using Kind = info_tv::RenderModel::Kind;
+  info_tv::DisplayState state;
+  info_tv::PresentationController controller(state);
+  info_tv::Feedback feedback{};
+  info_tv::ButtonDetector detector;
+  const auto press = [&](bool down, uint64_t time) {
+    return controller.handleButton(detector.update(down, time), time, true);
+  };
+  CHECK(!controller.handleButton(Event::kDoubleClick, 0, false));
+  CHECK(!controller.handleButton(Event::kLongPress, 1, true));
+  CHECK(controller.tick(1).kind == Kind::kEmpty);
+  CHECK(!press(true, 10) && !press(false, 70));
+  CHECK(!press(true, 120) && !press(true, 150));
+  const auto prompt = controller.tick(150);
+  CHECK(prompt.kind == Kind::kTransportPrompt);
+  CHECK(!controller.handleButton(Event::kSingleClick, 151, true));
+  CHECK(!controller.onFramePresented(prompt.generation, 152, feedback));
+  CHECK(!press(true, 500) && !press(false, 550) && !press(false, 900));
+  CHECK(!press(true, 1000) && !press(false, 1060) && press(false, 1361));
+  CHECK(controller.tick(1361).kind == Kind::kEmpty);
+  CHECK(!controller.handleButton(Event::kSingleClick, 1400, true));
+  CHECK(!controller.handleButton(Event::kDoubleClick, 2000, true));
+  CHECK(!controller.onFramePresented(controller.tick(2000).generation, 2001, feedback));
+  CHECK(controller.tick(6999).kind == Kind::kTransportPrompt);
+  CHECK(!controller.handleButton(Event::kSingleClick, 7000, true));
+  CHECK(controller.tick(7000).kind == Kind::kEmpty);
+  CHECK(controller.handleCommand(makeSnapshot(), 7100, feedback));
+  CHECK(!controller.handleButton(Event::kDoubleClick, 7200, true));
+  CHECK(!controller.onFramePresented(controller.tick(7200).generation, 7201, feedback));
+  CHECK(controller.handleCommand(makeNotification("interrupt"), 7300, feedback));
+  CHECK(controller.tick(7300).kind == Kind::kNotification);
+  CHECK(!controller.handleButton(Event::kSingleClick, 7400, true));
+  CHECK(!controller.handleButton(Event::kDoubleClick, 7500, true));
+  CHECK(controller.tick(7500).kind == Kind::kOverview);
 }
 
 /** Expire question hints locally; retries do not restart them and new questions do. */
@@ -423,6 +462,7 @@ void testRecentQuestionHint() {
 
 /** Verify UI admission, actual visibility, interruption, restoration, and expiry. */
 int main() {
+  testTransportPrompt();
   testRecentQuestionHint();
   testApprovalAutoDismiss();
   testManualDismissal();

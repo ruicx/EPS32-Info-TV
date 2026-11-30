@@ -81,18 +81,37 @@ void checkClicks() {
   CHECK(replay.singles == 1 && replay.doubles == 1);
 }
 
-/** Keep the documented press/release thresholds exact while freezing a pending contact. */
+/** Accept a light tap at the quiet threshold, even on a baseline-update tick. */
 void checkThresholdBoundaries() {
   Replay replay;
   replay.hold(16500, 95);  // Cross the threshold on the 100 ms baseline-update tick.
-  replay.hold(16535, 25);
-  CHECK(replay.key.isTouched());  // Exactly 35 counts above baseline is a press.
+  replay.hold(16524, 25);
+  CHECK(replay.key.isTouched());
   replay.hold(16518, 150);
   CHECK(replay.key.isTouched());  // Exactly 18 counts above baseline is not release.
   replay.hold(16517, 25);
   CHECK(!replay.key.isTouched());
   replay.hold(16500, 400);
   CHECK(replay.presses == 1 && replay.releases == 1 && replay.singles == 1);
+}
+
+/** Raise the threshold during idle jitter, then recover sensitivity in quiet air. */
+void checkChangingNoise() {
+  Replay replay;
+  replay.hold(16500, 200);
+  for (int i = 0; i < 100; ++i) {
+    replay.sample(16490);
+    replay.sample(16510);
+  }
+  CHECK(replay.key.threshold() > 30);
+  replay.hold(16530, 30);
+  replay.hold(16500, 60);
+  CHECK(replay.presses == 0);
+  replay.hold(16580, 60);
+  replay.hold(16500, 800);
+  replay.hold(16525, 60);
+  replay.hold(16500, 400);
+  CHECK(replay.presses == 2 && replay.singles == 2);
 }
 
 /** Release a tap after a sustained fall to an idle reading above the old baseline. */
@@ -117,6 +136,29 @@ void checkReleaseWithIdleOffset() {
   CHECK(!interrupted.key.isTouched() && interrupted.releases == 1);
 }
 
+/** Release after a large sustained fall and detect a fresh light touch at the new idle level. */
+void checkLiftAndRetouch() {
+  Replay replay;
+  replay.hold(16500, 100);
+  replay.hold(16600, 60);
+  replay.hold(16560, 145);
+  CHECK(replay.key.isTouched());
+  replay.hold(16545, 150);
+  CHECK(!replay.key.isTouched() && replay.releases == 1);
+  replay.hold(16575, 60);
+  CHECK(replay.key.isTouched() && replay.presses == 2);
+  replay.hold(16545, 400);
+  CHECK(replay.releases == 2 && replay.doubles == 1 && replay.longPresses == 0);
+
+  Replay light;
+  light.hold(16500, 100);
+  light.hold(16540, 60);
+  light.hold(16520, 150);
+  CHECK(!light.key.isTouched() && light.releases == 1);
+  light.hold(16545, 60);
+  CHECK(light.key.isTouched() && light.presses == 2);
+}
+
 /** Reproduce a short tap and shifted idle level from the hardware trace. */
 void checkMeasuredTap() {
   Replay replay;
@@ -132,6 +174,24 @@ void checkMeasuredTap() {
   CHECK(!replay.key.isTouched() && replay.releases == 1);
   replay.hold(16231, 500);
   CHECK(replay.presses == 1 && replay.singles == 1 && replay.longPresses == 0);
+}
+
+/** A falling office trace must press during the dip and release on the return to idle. */
+void checkMeasuredFallingTap() {
+  Replay replay;
+  replay.hold(15478, 100);
+  for (uint32_t value : {15471U, 15465U, 15462U, 15445U, 15450U, 15450U})
+    replay.hold(value, 25);
+  CHECK(replay.key.isTouched() && replay.presses == 1);
+  replay.hold(15449, 125);
+  for (uint32_t value : {15453U, 15458U, 15464U, 15472U, 15476U})
+    replay.hold(value, 25);
+  CHECK(!replay.key.isTouched() && replay.releases == 1);
+  replay.hold(15478, 500);
+  CHECK(replay.singles == 1 && replay.presses == 1);
+  replay.hold(15530, 60);
+  replay.hold(15478, 500);
+  CHECK(replay.singles == 2 && replay.presses == 2);
 }
 
 /** Recognize slow contact, hold through the hysteresis band, and track idle drift. */
@@ -219,8 +279,11 @@ int main() {
   checkNoise();
   checkClicks();
   checkThresholdBoundaries();
+  checkChangingNoise();
   checkReleaseWithIdleOffset();
+  checkLiftAndRetouch();
   checkMeasuredTap();
+  checkMeasuredFallingTap();
   checkSlowPressAndDrift();
   checkWakeRecovery();
   checkReadGapsAndHold();

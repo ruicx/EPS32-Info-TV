@@ -87,10 +87,9 @@ void Application::uiTask(void* context) {
       app.touchKey_.restoreAfterWake(app.touchKey_.baseline());
       buttonEvent = ButtonEvent::kNone;
     }
-    if (buttonEvent == ButtonEvent::kDoubleClick) {
-      app.presentation_.dismissActiveNotification(nowMs);
+    if (app.presentation_.handleButton(buttonEvent, nowMs, app.display_.backlightEnabled())) {
+      app.toggleTransport_.store(true);
     }
-    if (buttonEvent == ButtonEvent::kLongPress) app.toggleTransport_.store(true);
     static uint64_t clickShowUntilMs = 0;
     static uint32_t activeClick = 0;
     if (buttonEvent == ButtonEvent::kDoubleClick) {
@@ -173,8 +172,8 @@ void Application::uiTask(void* context) {
 #if defined(INFO_TV_TOUCH_TRACE)
         if (touchIndicatorChanged) {
           badgeFrame = frameId;
-          badge = activeClick == 2 ? "2X" : activeClick == 1 ? "1X" :
-                  app.touchKey_.isTouched() ? "KEY" : "hidden";
+          badge = app.touchKey_.isTouched() ? "KEY" : activeClick == 2 ? "2X" :
+                  activeClick == 1 ? "1X" : "hidden";
         }
 #endif
       }

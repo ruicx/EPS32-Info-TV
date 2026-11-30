@@ -247,6 +247,15 @@ void ScreenView::initialize(bool bluetooth) {
   empty_ = label(screen, 12, 59, 216, 30);
   lv_obj_set_style_text_align(empty_, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_color(empty_, lv_color_hex(0x9baabd), 0);
+  transportPrompt_ = bubble(40, 84);
+  auto* route = label(transportPrompt_, 8, 10, 200, 30);
+  lv_label_set_text(route, bluetooth_ ? "蓝牙 → USB" : "USB → 蓝牙");
+  lv_obj_set_style_text_align(route, LV_TEXT_ALIGN_CENTER, 0);
+  auto* confirm = label(transportPrompt_, 8, 44, 200, 30);
+  lv_label_set_text(confirm, "单击切换");
+  lv_obj_set_style_text_align(confirm, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_color(confirm, lv_color_hex(0x82dcb4), 0);
+  lv_obj_add_flag(transportPrompt_, LV_OBJ_FLAG_HIDDEN);
   character_ = lv_image_create(screen);
   characterFrame_ = &whale_idle;
   lv_image_set_src(character_, characterFrame_);
@@ -310,12 +319,12 @@ bool ScreenView::setTouchIndicator(bool touched, uint32_t clickCount) {
   static IndicatorState lastState = IndicatorState::kHidden;
 
   IndicatorState currentState = IndicatorState::kHidden;
-  if (clickCount >= 2) {
+  if (touched) {
+    currentState = IndicatorState::kKey;
+  } else if (clickCount >= 2) {
     currentState = IndicatorState::kClick2;
   } else if (clickCount == 1) {
     currentState = IndicatorState::kClick1;
-  } else if (touched) {
-    currentState = IndicatorState::kKey;
   }
 
   if (currentState == lastState) {
@@ -364,6 +373,7 @@ void ScreenView::render(const RenderModel& model) {
   char text[256];
   const bool notification = model.kind == RenderModel::Kind::kNotification;
   const bool overview = model.kind == RenderModel::Kind::kOverview;
+  lv_obj_set_flag(transportPrompt_, LV_OBJ_FLAG_HIDDEN, model.kind != RenderModel::Kind::kTransportPrompt);
   lv_obj_add_flag(empty_, LV_OBJ_FLAG_HIDDEN);
   for (auto* object : {message_, progress_})
     lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);

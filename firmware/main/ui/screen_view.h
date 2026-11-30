@@ -43,6 +43,7 @@ class ScreenView {
   lv_obj_t* page_ = nullptr;
   lv_obj_t* connection_ = nullptr;
   lv_obj_t* empty_ = nullptr;
+  lv_obj_t* transportPrompt_ = nullptr;
   bool bluetooth_ = false;
   lv_obj_t* location_ = nullptr;
   lv_obj_t* temperature_ = nullptr;

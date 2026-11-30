@@ -213,7 +213,8 @@ configured for `transport: auto`, it can reconnect over the new link. Pair the
 display in Windows before using BLE for data transfer.
 
 Selecting USB without a USB data connection leaves the display offline until
-a cable is available. The top touch key can also switch modes. If the host loses
+a cable is available. To switch locally, double-tap the top key on the home
+screen, then tap once to confirm the displayed target within five seconds. If the host loses
 the connection before confirmation, the display may already have saved the
 requested mode.
 

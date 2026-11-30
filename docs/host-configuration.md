@@ -81,9 +81,11 @@ cargo run --manifest-path host/Cargo.toml --locked -- ports --config host/info-t
    Bluetooth, select NimBLE, enable NVS persistence for bonding, and use one
    connection, five bonds, ten persistent CCC descriptors, and a preferred ATT
    MTU of 247.
-2. With the display awake, hold the top touch key for two seconds and release
-   to switch from USB to BLE. The display restarts and shows the selected mode
-   at the top of the screen. It saves the mode across restarts and deep sleep.
+2. With the display awake on its home screen, double-tap the top touch key.
+   The prompt shows the current and target modes. Lift your finger and tap once
+   to confirm within five seconds. The display saves the mode, restarts and
+   shows the selected mode at the top of the screen. Waiting dismisses the prompt.
+   If a notification is showing, double-tap to dismiss it first.
 3. In Windows Bluetooth settings, add the powered display named `info-tv`.
    Pair one display with that name on the PC. The display can store bonds for up
    to five computers across reboots and deep sleep, with one active connection
@@ -98,7 +100,7 @@ In USB mode, the display closes the Bluetooth radio. With a power-only cable
 or no USB data connection to the computer, the display shows `USB offline`
 until a data connection is available. In BLE mode, the display advertises
 when awake and handles display traffic through BLE even with a USB data cable
-attached. Use the same long press to switch back. A fresh installation starts
+attached. Use the same double-tap and confirmation to switch back. A fresh installation starts
 in USB mode. The header shows a green USB or Bluetooth icon while connected
 and a gray icon with a slash while offline. A continuous touch over ten seconds
 is canceled as a stuck touch.

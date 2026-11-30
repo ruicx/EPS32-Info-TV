@@ -220,10 +220,11 @@ void checkTouchIndicator(info_tv::ScreenView& screen, Capture& capture) {
   CHECK(!screen.setTouchIndicator(false, 0));
   for (uint32_t clickCount : {0U, 1U, 2U}) {
     capture.pixelsFlushed = 0;
-    CHECK(screen.setTouchIndicator(true, clickCount));
+    const bool touched = clickCount == 0;
+    CHECK(screen.setTouchIndicator(touched, clickCount));
     CHECK(hasLabel(clickCount == 0 ? "KEY" : clickCount == 1 ? "1X" : "2X"));
     checkBounds();
-    CHECK(!screen.setTouchIndicator(true, clickCount));
+    CHECK(!screen.setTouchIndicator(touched, clickCount));
     lv_display_refr_timer(nullptr);
     CHECK(capture.pixelsFlushed > 0 && capture.pixelsFlushed < 240 * 240);
     CHECK(!std::equal(capture.pixels.begin(), capture.pixels.end(), baseline.begin()));
@@ -236,10 +237,28 @@ void checkTouchIndicator(info_tv::ScreenView& screen, Capture& capture) {
       }
     }
   }
+  CHECK(screen.setTouchIndicator(true, 2));
+  CHECK(hasLabel("KEY"));
+  CHECK(!screen.setTouchIndicator(true, 1));
   CHECK(screen.setTouchIndicator(false, 0));
   CHECK(!hasLabel("KEY") && !hasLabel("1X") && !hasLabel("2X"));
   lv_display_refr_timer(nullptr);
   CHECK(std::equal(capture.pixels.begin(), capture.pixels.end(), baseline.begin()));
+}
+
+/** Render the route and confirmation hint on the real display layout. */
+void checkTransportPrompt(info_tv::ScreenView& screen, Capture& capture, bool bluetooth,
+                          const std::string& prefix) {
+  info_tv::RenderModel prompt{};
+  prompt.kind = info_tv::RenderModel::Kind::kTransportPrompt;
+  screen.render(prompt);
+  lv_display_refr_timer(nullptr);
+  CHECK(hasLabel(bluetooth ? "蓝牙 → USB" : "USB → 蓝牙"));
+  CHECK(hasLabel("单击切换"));
+  checkBounds();
+  save(capture, prefix + (bluetooth ? "-switch-usb.ppm" : "-switch-ble.ppm"));
+  screen.render(info_tv::RenderModel{});
+  CHECK(!hasLabel("单击切换"));
 }
 
 /** Verify manual partial refresh cannot be bypassed by the LVGL timer handler. */
@@ -290,6 +309,7 @@ void checkPartialAnimation(const std::string& prefix) {
   lv_display_refr_timer(nullptr);
   CHECK(capture.pixelsFlushed == 80 * 84 && capture.pixels == baseline);
   checkTouchIndicator(screen, capture);
+  checkTransportPrompt(screen, capture, true, prefix);
   model.connected = true;
   screen.render(model);
   lv_display_refr_timer(nullptr);
@@ -333,6 +353,7 @@ int main(int argc, char** argv) {
   lv_display_set_flush_cb(display, flush);
   info_tv::ScreenView screen;
   screen.initialize();
+  checkTransportPrompt(screen, capture, false, argv[1]);
   info_tv::RenderModel model{};
   model.kind = info_tv::RenderModel::Kind::kOverview;
   model.connected = true;

@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/** Shared main/ULP touch detection state; the threshold matches TouchKey. */
+/** Touch detection state retained across ULP sleep samples. */
 typedef struct {
   uint32_t baseline;
   uint32_t activeSamples;

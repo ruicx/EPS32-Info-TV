@@ -47,7 +47,7 @@ struct RenderRow {
 
 /** Describe a complete render request without LVGL or hardware pointers. */
 struct RenderModel {
-  enum class Kind { kEmpty, kOverview, kNotification };
+  enum class Kind { kEmpty, kOverview, kNotification, kTransportPrompt };
   Kind kind = Kind::kEmpty;
   View view{};
   char sessionId[37]{};
