@@ -5,6 +5,12 @@ use std::{borrow::Cow, path::Path};
 use anyhow::Result;
 use clap::Subcommand;
 
+/// Give the login session time to initialize before starting the lock monitor.
+#[cfg(windows)]
+const LOGON_TRIGGER: &str = "\
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name;
+    $trigger.Delay = 'PT1M';";
+
 /// User-invoked login startup management, without installing a system service.
 #[derive(Subcommand)]
 pub enum AutostartCommand {
@@ -99,7 +105,7 @@ pub fn run(command: AutostartCommand) -> Result<()> {
             };
             format!("$ErrorActionPreference = 'Stop'; {identity}
                 $action = New-ScheduledTaskAction -Execute {}{} -WorkingDirectory {};
-                $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name;
+                {LOGON_TRIGGER}
                 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited;
                 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1);
                 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null;
@@ -132,4 +138,35 @@ pub fn run(command: AutostartCommand) -> Result<()> {
 #[cfg(not(windows))]
 pub fn run(_command: AutostartCommand) -> Result<()> {
     anyhow::bail!("Login startup management currently supports Windows only")
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::LOGON_TRIGGER;
+
+    /// Exercise the trigger script without accessing Task Scheduler.
+    #[test]
+    fn logon_trigger_delays_startup_by_one_minute() {
+        let script = format!(
+            "$ErrorActionPreference = 'Stop';
+             $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent();
+             function New-ScheduledTaskTrigger {{
+                 param([switch]$AtLogOn, [string]$User)
+                 if (!$AtLogOn -or $User -ne $identity.Name) {{ throw 'Expected a per-user logon trigger' }}
+                 [pscustomobject]@{{ Delay = $null }}
+             }}
+             {LOGON_TRIGGER}
+             $trigger.Delay"
+        );
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .expect("create Windows logon trigger");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "PT1M");
+    }
 }

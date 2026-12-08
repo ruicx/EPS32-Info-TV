@@ -150,7 +150,7 @@ flowchart LR
    # 注册登录自启动服务
    info-tv autostart install --config info-tv.yaml
    ```
-   此命令会创建一个任务计划，在用户登录时调用无控制台窗口的原生启动器 `info-tv-startup.exe`。在升级时一起更新两个 exe，平时终端命令仍使用 `info-tv.exe`。
+   此命令会创建一个任务计划，在用户登录一分钟后调用无控制台窗口的原生启动器 `info-tv-startup.exe`。在升级时一起更新两个 exe，平时终端命令仍使用 `info-tv.exe`。
 
 ---
 

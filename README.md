@@ -152,8 +152,8 @@ If your board does not have the info_tv firmware flashed yet, you can write it u
    info-tv autostart install --config info-tv.yaml
    ```
    This command creates a scheduled task that runs the native launcher
-   `info-tv-startup.exe` without a console window when the user logs in. Update
-   both executables together when upgrading; continue using `info-tv.exe` for
+   `info-tv-startup.exe` without a console window one minute after the user logs in.
+   Update both executables together when upgrading. Continue using `info-tv.exe` for
    terminal commands.
 
 ---
